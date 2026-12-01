@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.4 — 2026-10-30
+
+- Userscript를 보존용으로 전환하고 기능 개발을 `NAEGYEIN/Personal-Extensions/chatgpt-tweaks/`의 Manifest V3 확장 프로그램으로 이관.
+- `@match`를 비활성 경로로 변경하고 실행 본문을 의도적인 no-op으로 교체.
+- 마지막 기능 버전 v0.18.3은 Git history에 보존.
+
 ## 0.18.3 — 2026-10-27
 
 - Tampermonkey 공식 문서 기준 Chromium MV3 기본 Content Script 방식은 진짜 `document-start`를 보장하지 않을 수 있음을 반영.

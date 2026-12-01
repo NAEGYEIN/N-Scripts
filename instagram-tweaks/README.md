@@ -10,11 +10,15 @@ v1.1.2는 자동 업데이트 테스트용 패치 버전이며 기능 코드는 
 
 v1.1.1은 기존 v1.1.0의 저장 키와 핵심 동작을 유지하면서 코드 정리와 배포 메타데이터를 추가한 버전이다.
 
-## 설치
+## 보존 소스
 
-`https://raw.githubusercontent.com/NAEGYEIN/Personal-Scripts/main/instagram-tweaks/instagram-tweaks.user.js`
+[보존본 (.user.js)](https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/instagram-tweaks/instagram-tweaks.user.js)
 
-## 자동 업데이트
+실사용 실패로 개발을 종료했으므로 신규 설치는 권장하지 않는다.
+
+## 자동 업데이트 (기존 배포본)
+
+아래는 v1.1.2 배포본에 실제로 기록된 주소다. 이전 저장소명으로 연결되며, 저장소 이름 변경 후 자동 업데이트 호환성은 미검증 상태다.
 
 - `@updateURL https://raw.githubusercontent.com/NAEGYEIN/Personal-Scripts/main/instagram-tweaks/instagram-tweaks.meta.js`
 - `@downloadURL https://raw.githubusercontent.com/NAEGYEIN/Personal-Scripts/main/instagram-tweaks/instagram-tweaks.user.js`

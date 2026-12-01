@@ -1,4 +1,4 @@
-# Personal-Scripts
+# N-Scripts
 
 개인용 Tampermonkey userscript 공개 저장소.
 
@@ -20,9 +20,12 @@
 
 ## 배포 구조
 
-- 저장소: `NAEGYEIN/Personal-Scripts`
+- 저장소: `NAEGYEIN/N-Scripts`
 - ChatGPT Tweaks: `chatgpt-tweaks/` — legacy archive / no-op tombstone
-- Instagram Tweaks: `instagram-tweaks/`
-- DCInside Tweaks: `DCInside-tweaks/`
+- Instagram Tweaks: `instagram-tweaks/` — archive / 실사용 FAIL
+- DCInside Tweaks: `DCInside-tweaks/` — current
+- ChatGPT Tweaks 확장 프로그램 개인정보 처리방침: [`policies/chatgpt-tweaks-privacy.md`](./policies/chatgpt-tweaks-privacy.md)
 
 각 프로젝트의 `.user.js`와 `.meta.js`는 해당 프로젝트 폴더 안에서 관리한다.
+
+현재 저장소 주소는 `N-Scripts`이며, 기존 배포본의 `@updateURL`과 `@downloadURL`에는 이전 저장소명 `Personal-Scripts`가 남아 있다. 기존 설치본의 자동 업데이트 호환성을 확인하기 전까지 배포 메타데이터는 변경하지 않는다.

@@ -1,8 +1,8 @@
-# Personal-Scripts AGENTS.md
+# N-Scripts AGENTS.md
 
 ## Repository scope
 
-This is the public userscript collection at `NAEGYEIN/Personal-Scripts`.
+This is the public userscript collection at `NAEGYEIN/N-Scripts`.
 
 - Keep one userscript project per top-level project directory.
 - Do not add browser extensions or web tools to this repository.
