@@ -19,3 +19,7 @@
 - 배포: Chrome Web Store → Brave/Chrome Extension
 
 새 기능·버그 수정은 Extension 기준으로만 진행한다.
+
+## 보존 경로
+
+이 폴더는 보존용 기준 위치다. 기존 설치본의 비활성화 업데이트 경로를 유지하기 위해 이전 `chatgpt-tweaks/` 위치에는 v0.18.4 `.meta.js`와 `.user.js`만 그대로 남긴다.

@@ -4,7 +4,7 @@
 
 This is the public userscript collection at `NAEGYEIN/N-Scripts`.
 
-- Keep one userscript project per top-level project directory.
+- Keep one active userscript project per top-level project directory; place retired projects in `archive/`. Preserve legacy distribution endpoints where needed for compatibility.
 - Do not add browser extensions or web tools to this repository.
 - Use direct, recognizable project directory names.
 - Split a project into its own repository only when its size or release process justifies it.
