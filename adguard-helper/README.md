@@ -1,6 +1,6 @@
 # AdGuard Helper
 
-상태: **Design / 미구현 / 미배포** — 2026-12-02
+상태: **Trial v0.1.0 / 실기 미검증** — 2026-12-02
 
 AdGuard 필터만으로 해결하기 어려운 웹사이트 동작과 이용 방해 요소를 보완하는 독립 Tampermonkey userscript. AdGuard의 공식 제품이 아니며 AdGuard 설치나 API 연동을 요구하지 않는다.
 
@@ -14,13 +14,14 @@ AdGuard 필터만으로 해결하기 어려운 웹사이트 동작과 이용 방
 
 ## 배포 형태 및 구조
 
-프로젝트 폴더: `adguard-helper/`. 현재는 본 설계 문서만 존재한다. 구현 단계에서는 기존 저장소 규칙대로 다음 파일을 사용한다.
+프로젝트 폴더: `adguard-helper/`. v0.1.0 시험본은 아래 파일로 구성된다.
 
 ```text
 adguard-helper/
 ├── README.md
 ├── adguard-helper.user.js
-└── adguard-helper.meta.js
+├── adguard-helper.meta.js
+└── test.cjs
 ```
 
 초기 구현은 의존성 없는 단일 JavaScript userscript로 제공한다. 사이트별 모듈을 스크립트 내부에서 분리하며 향후 규모가 실제로 커질 때만 소스 파일·빌드 구조 분리를 검토한다.
@@ -32,11 +33,11 @@ adguard-helper/
 
 ## 메타데이터 설계
 
-| 항목 | 예정값 |
+| 항목 | 값 |
 | --- | --- |
 | @name | AdGuard Helper |
 | @namespace | https://github.com/NAEGYEIN/N-Scripts/adguard-helper |
-| @version | 0.1.0 (첫 시험본 예정) |
+| @version | 0.1.0 (시험본) |
 | @match | https://www.bilibili.com/video/* |
 | @run-at | document-start |
 | @grant | none (추가 권한이 필요하다고 입증될 때만 재검토) |
@@ -44,7 +45,9 @@ adguard-helper/
 | @homepageURL | https://github.com/NAEGYEIN/N-Scripts/tree/main/adguard-helper |
 | @supportURL | https://github.com/NAEGYEIN/N-Scripts/issues |
 
-정식 설치·업데이트 경로는 실제 배포 파일 생성 이후 확정한다. `.meta.js`와 `.user.js` 헤더를 일치시키고 기존 설치자의 업데이트 호환성을 유지한다. 페이지 컨텍스트에 접근해야 하는 것으로 입증되면 Tampermonkey의 `@sandbox raw` 및 실제 주입 시점을 검증한다. `document-start` 선언만으로 초기 실행 성공을 간주하지 않는다.
+시험본 설치: [adguard-helper.user.js](https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/adguard-helper/adguard-helper.user.js)
+
+자동 업데이트: [adguard-helper.meta.js](https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/adguard-helper/adguard-helper.meta.js). `.meta.js`와 `.user.js` 헤더를 일치시키고 기존 설치자의 업데이트 호환성을 유지한다. 페이지 컨텍스트에 접근해야 하는 것으로 입증되면 Tampermonkey의 `@sandbox raw` 및 실제 주입 시점을 검증한다. `document-start` 선언만으로 초기 실행 성공을 간주하지 않는다.
 
 ## Bilibili 대응 설계
 
@@ -91,13 +94,22 @@ adguard-helper/
 | 중복 실행·영상 교체 | 중복 리스너 및 남은 타이머 없음 |
 | AdGuard 비활성화 대조 | 스크립트 자체 독립 동작 확인 |
 
-자동·모의 테스트는 실브라우저 통과의 대체 근거가 아니다. 현재는 설계만 완료하며 실제 브라우저 재현 및 스크립트 동작은 아직 미검증이다.
+자동·모의 테스트는 실브라우저 통과의 대체 근거가 아니다. v0.1.0은 현재 사이트의 정지 원인을 확정하지 못한 상태에서 공개 사례의 로그인 팝업 선택자를 바탕으로 만든 보수적인 시험본이다. 개발 환경에서 Bilibili 서버 DNS 접속이 실패하여 실환경 검증은 보류했다. 로그인 팝업이 DOM에 나타나지 않으면 정지 원인을 확정할 수 없어 복구하지 않는다. 숨겨진 탭과 최근 사용자 입력이 있는 경우에도 복구하지 않는다. 모든 사용자 입력 장치와 로그인 UI 동작은 실기 확인 대상이다.
+
+## v0.1.0 시험 방법
+
+1. 기존 실패 사용자 규칙만 일시 비활성화하고 AdGuard는 켠 상태로 유지한다.
+2. 위 설치 링크로 Tampermonkey에 시험본을 설치한다.
+3. 비로그인 일반 공개 영상(5분 이상)을 새로고침하여 재생한다.
+4. 60초 전후와 5분 동안 재생이 유지되는지, 수동 정지와 재개가 정상인지 확인한다.
+5. 실패하면 개발자 도구 콘솔(F12)의 `[AdGuard Helper]` 메시지만 확인한다. `pause-unclassified-no-recovery`는 로그인 팝업의 DOM 증거 부족, `prompt-close-not-found`는 닫기 버튼 미발견, `recovery-play-rejected`는 재생 요청 거절을 뜻한다. `pause-preserved`는 안전 조건에 따라 개입하지 않은 정지다.
+
+검증 명령: `node adguard-helper/test.cjs` (메타데이터/문법 및 모의 테스트). 현재 동일한 테스트 하네스로 생성된 실제 스크립트의 V8 문법 검사 및 20개 모의 시나리오 통과. Node 실행 및 실제 Tampermonkey 설치·자동 업데이트 동작은 별도 확인이 필요하다.
 
 ## 참고 자료
 
 - [Tampermonkey 페이지 컨텍스트 실행 공식 문서](https://www.tampermonkey.net/documentation.php?q=sandbox)
-- [2026년 3월 Bilibili 정지 차단 사례](https://www.wholenotism.com/blog/2026/03/bilibili-login-pause-fix.html): 기존 스택 기반 규칙의 참고 자료이며 현재 사용자 환경에서는 실패했다.
-- [2026년 10월 기존 스크립트 실패 보고](https://greasyfork.org/en/scripts/467474-bilibili-%E9%98%B2%E6%AD%A2%E8%A7%86%E9%A2%91%E8%A2%AB%E8%87%AA%E5%8A%A8%E6%9A%82%E5%81%9C%E5%8F%8A%E5%BC%B9%E5%87%BA%E7%99%BB%E5%BD%95%E7%AA%97%E5%8F%A3/feedback)
+- [Bilibili 로그인 팝업 닫기 및 재생 복구 사례](https://www.cnblogs.com/sunnycl/p/23539160): DOM 선택자 확인에 참고. 외부 구현 코드를 복제하지 않았다.
 - [2026년 11월 Bilibili Freeview 변경 이력](https://greasyfork.org/en/scripts/542804-bilibili-%E6%9C%AA%E7%99%BB%E5%BD%95%E8%87%AA%E7%94%B1%E7%9C%8B/versions): 영상 종료 보호 및 SPA 재연결 사례 참고. 화질·인증 등 범위 밖 기능은 도입하지 않는다.
 
 외부 코드는 아직 복제하거나 도입하지 않았다. 이후 구현에 외부 코드를 재사용하는 경우 라이선스와 고지 의무를 확인한다.
