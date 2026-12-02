@@ -1,12 +1,15 @@
 // ==UserScript==
 // @name         AdGuard Helper
 // @namespace    https://github.com/NAEGYEIN/N-Scripts/adguard-helper
-// @version      0.1.0
-// @description  Unofficial companion for public Bilibili video playback interrupted by automatic login prompts.
-// @description:ko AdGuard 비공식 보완: 비리비리 일반 공개 영상의 자동 로그인 안내로 인한 재생 중단 복구.
+// @version      0.2.0
+// @description  Unofficial companion for public Bilibili playback interruptions, with on-demand diagnostics.
+// @description:ko AdGuard 비공식 보완: 비리비리 일반 공개 영상 재생 중단 대응 및 필요 시 1회 진단.
 // @match        https://www.bilibili.com/video/*
+// @match        https://www.bilibili.com/*/video/*
 // @run-at       document-start
-// @grant        none
+// @sandbox      raw
+// @grant        GM_registerMenuCommand
+// @grant        GM_setClipboard
 // @noframes
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/adguard-helper
 // @supportURL   https://github.com/NAEGYEIN/N-Scripts/issues
@@ -16,17 +19,235 @@
 
 (function boot(w,d) {
   'use strict';
-  const key=Symbol.for('naegyein.adguard-helper.instance');
-  const inScope=()=>w.location.origin==='https://www.bilibili.com'&&w.location.pathname.startsWith('/video/');
-  if(w.top!==w||!inScope()||w[key])return;
-  w[key]=true;
-  // Site module: Bilibili. No global media, timer, or authentication hooks.
+
+  const VERSION='0.2.0';
+  const instanceKey=Symbol.for('naegyein.adguard-helper.instance');
+  const diagSessionKey='naegyein.adguard-helper.diag.v1';
+  const DIAG_TTL_MS=30*60*1000;
+  const MAX_DIAG_EVENTS=160;
   const PLAYER='.bpx-player-container, #bilibili-player, #playerWrap';
   const LOGIN='.bili-mini-mask, .bili-mini-login-mask, .bili-login-v2-mask, .bili-mini-login, .bili-login-v2-container, .passport-login-pop';
   const CLOSE='.bili-mini-close-icon, .bili-login-close, .bili-mini-login-close, .bili-login-v2-close, .passport-login-close, button[aria-label="关闭"], button[aria-label="Close"]';
   const INPUT_MS=1800, WINDOW_MS=2000, COOLDOWN_MS=8000;
+  const videoPath=/^\/(?:[^/]+\/)?video\//;
   const now=()=>w.performance.now();
+  const inScope=()=>w.location.origin==='https://www.bilibili.com'&&videoPath.test(w.location.pathname);
   const log=message=>w.console.info('[AdGuard Helper] [Bilibili]',message);
+
+  if(w.top!==w||!inScope()||w[instanceKey])return;
+  w[instanceKey]=true;
+
+  function readDiagSession(){
+    try{
+      const raw=w.sessionStorage.getItem(diagSessionKey);
+      if(!raw)return null;
+      const value=JSON.parse(raw);
+      if(!value||value.v!==1||!Number.isFinite(value.startedAt)||Date.now()-value.startedAt>DIAG_TTL_MS){
+        w.sessionStorage.removeItem(diagSessionKey);
+        return null;
+      }
+      return value;
+    }catch(_){return null;}
+  }
+
+  function beginDiagSession(){
+    try{
+      w.sessionStorage.setItem(diagSessionKey,JSON.stringify({v:1,startedAt:Date.now()}));
+      w.location.reload();
+    }catch(_){log('diagnostic-start-failed');}
+  }
+
+  function clearDiagSession(){
+    try{w.sessionStorage.removeItem(diagSessionKey);}catch(_){}
+  }
+
+  function routeInfo(){
+    const m=w.location.pathname.match(/^\/([^/]+)\/video\//);
+    return {kind:'video',locale:m?m[1]:'default'};
+  }
+
+  function sanitizeStack(stack){
+    if(!stack)return null;
+    return String(stack).split('\n').slice(0,12).map(line=>line.replace(/https?:\/\/[^\s)]+/g,raw=>{
+      const suffix=(raw.match(/:\d+:\d+$/)||[''])[0];
+      const clean=suffix?raw.slice(0,-suffix.length):raw;
+      try{
+        const u=new URL(clean);
+        if(u.hostname==='www.bilibili.com')return u.origin+'/[page]'+suffix;
+        const parts=u.pathname.split('/').filter(Boolean);
+        return u.origin+'/'+(parts.at(-1)||'[resource]')+suffix;
+      }catch(_){return '[url]'+suffix;}
+    })).join('\n');
+  }
+
+  function mediaState(v){
+    if(!(v instanceof w.HTMLMediaElement))return null;
+    return {
+      type:v instanceof w.HTMLVideoElement?'video':'audio',
+      currentTime:Number.isFinite(v.currentTime)?Math.round(v.currentTime*1000)/1000:null,
+      duration:Number.isFinite(v.duration)?Math.round(v.duration*1000)/1000:null,
+      paused:!!v.paused,ended:!!v.ended,seeking:!!v.seeking,
+      readyState:v.readyState,networkState:v.networkState,error:v.error?String(v.error.code||'media-error'):null
+    };
+  }
+
+  function loginState(){
+    try{
+      const nodes=[...d.querySelectorAll(LOGIN)];
+      let visibleCount=0;
+      for(const el of nodes){
+        if(!el.isConnected||!el.getClientRects().length)continue;
+        const s=w.getComputedStyle(el);
+        if(s.display!=='none'&&s.visibility!=='hidden'&&s.visibility!=='collapse'&&s.opacity!=='0')visibleCount++;
+      }
+      return {count:nodes.length,visibleCount};
+    }catch(_){return {count:null,visibleCount:null};}
+  }
+
+  function createDiagnostics(session){
+    const bootAt=now();
+    const events=[];
+    const cleanups=[];
+    let observer=null,expiryTimer=null;
+    let lastProgressAt=-Infinity;
+    let stopped=false;
+    const mediaProto=w.HTMLMediaElement&&w.HTMLMediaElement.prototype;
+    const rawPause=mediaProto&&mediaProto.pause;
+    let patchedPause=null;
+
+    function push(type,data={}){
+      if(stopped)return;
+      events.push({t:Math.round((now()-bootAt)*10)/10,type,...data});
+      if(events.length>MAX_DIAG_EVENTS)events.shift();
+    }
+
+    function observe(type,target,extra={}){
+      push(type,{media:mediaState(target),login:loginState(),...extra});
+    }
+
+    if(rawPause){
+      patchedPause=function(){
+        observe('pause-call',this,{stack:sanitizeStack(new Error('pause-call').stack)});
+        return rawPause.apply(this,arguments);
+      };
+      try{mediaProto.pause=patchedPause;}catch(_){patchedPause=null;}
+    }
+
+    function onMedia(event){
+      if(event.type==='timeupdate'){
+        if(now()-lastProgressAt<5000)return;
+        lastProgressAt=now();
+      }
+      observe('media-'+event.type,event.target);
+    }
+    for(const type of ['playing','pause','waiting','seeking','seeked','ended','error','stalled','emptied','loadstart','timeupdate']){
+      d.addEventListener(type,onMedia,true);
+      cleanups.push(()=>d.removeEventListener(type,onMedia,true));
+    }
+
+    function onInput(event){
+      if(event.isTrusted)push('user-input',{event:event.type});
+    }
+    for(const type of ['pointerdown','click','keydown','touchstart']){
+      d.addEventListener(type,onInput,{capture:true,passive:true});
+      cleanups.push(()=>d.removeEventListener(type,onInput,true));
+    }
+
+    function checkLoginNode(node,action){
+      if(!(node instanceof w.Element))return;
+      try{
+        if(node.matches(LOGIN)||node.querySelector(LOGIN))push('login-layer-'+action,{login:loginState()});
+      }catch(_){}
+    }
+    function startObserver(){
+      if(observer||!d.documentElement||!w.MutationObserver)return;
+      observer=new w.MutationObserver(mutations=>{
+        for(const m of mutations){
+          if(m.type==='attributes')checkLoginNode(m.target,'changed');
+          for(const node of m.addedNodes||[])checkLoginNode(node,'added');
+          for(const node of m.removedNodes||[])checkLoginNode(node,'removed');
+        }
+      });
+      observer.observe(d.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','aria-hidden']});
+    }
+    startObserver();
+    if(!observer){
+      const onReady=()=>startObserver();
+      d.addEventListener('readystatechange',onReady,true);
+      cleanups.push(()=>d.removeEventListener('readystatechange',onReady,true));
+    }
+
+    push('diagnostic-active',{atDocumentStart:d.readyState==='loading'});
+    expiryTimer=w.setTimeout(()=>{
+      clearDiagSession();
+      stop();
+      log('diagnostic-expired');
+    },Math.max(0,DIAG_TTL_MS-(Date.now()-session.startedAt)));
+
+    function report(){
+      return JSON.stringify({
+        schema:1,
+        helperVersion:VERSION,
+        site:'bilibili',
+        route:routeInfo(),
+        diagnostic:{
+          startedAt:new Date(session.startedAt).toISOString(),
+          bootDelayMs:Math.max(0,Math.round((Date.now()-session.startedAt))),
+          generatedAt:new Date().toISOString(),
+          eventCount:events.length
+        },
+        current:{login:loginState()},
+        events:events.slice()
+      },null,2);
+    }
+
+    function stop(){
+      if(stopped)return;
+      stopped=true;
+      if(observer)observer.disconnect();
+      observer=null;
+      if(expiryTimer!==null)w.clearTimeout(expiryTimer);
+      expiryTimer=null;
+      for(const fn of cleanups.splice(0))try{fn();}catch(_){}
+      if(patchedPause&&mediaProto&&mediaProto.pause===patchedPause){
+        try{mediaProto.pause=rawPause;}catch(_){}
+      }
+    }
+
+    return {report,stop};
+  }
+
+  const diagSession=readDiagSession();
+  const diagnostics=diagSession?createDiagnostics(diagSession):null;
+
+  function registerMenu(){
+    if(typeof GM_registerMenuCommand!=='function')return;
+    if(!diagnostics){
+      GM_registerMenuCommand('AdGuard Helper: 1회 진단 시작',beginDiagSession);
+      return;
+    }
+    GM_registerMenuCommand('AdGuard Helper: 진단 결과 복사·종료',()=>{
+      const text=diagnostics.report();
+      try{
+        GM_setClipboard(text,'text',()=>{
+          clearDiagSession();
+          diagnostics.stop();
+          log('diagnostic-copied-and-stopped');
+        });
+      }catch(_){
+        w.console.info('[AdGuard Helper] diagnostic report',text);
+        log('diagnostic-copy-failed-see-console');
+      }
+    });
+    GM_registerMenuCommand('AdGuard Helper: 진단 취소',()=>{
+      clearDiagSession();
+      diagnostics.stop();
+      log('diagnostic-cancelled');
+    });
+  }
+  registerMenu();
+
+  // Site module: Bilibili. No global media, timer, network, or authentication blocking.
   const identity=v=>w.location.pathname+'|'+w.location.search+'|'+(v.currentSrc||v.src);
   const isVideo=v=>v instanceof w.HTMLVideoElement&&v.isConnected&&!!v.closest(PLAYER);
   const visible=el=>{
@@ -90,8 +311,6 @@
     if(!eligible(s)){cancel();return;}
     scan(s);
     const e=s.evidence;
-    // Require a new login layer around a genuine playback interruption.
-    // A new layer hidden by an ad blocker is also evidence.
     if(e&&Math.abs(e.time-p.at)<=WINDOW_MS&&e.time>=lastInput){
       s.evidence=null;s.lastAttempt=now();
       log('login-prompt-correlated');
@@ -125,7 +344,6 @@
     if(['ended','emptied','error','loadstart'].includes(event.type))active=null;
     else{active.playing=false;active.progress=false;active.start=event.target.currentTime;baseline(active);}
   }
-  // Delegated media events support player replacement without persistent polling.
   for(const t of ['playing','timeupdate'])d.addEventListener(t,e=>observePlayback(e.target),true);
   d.addEventListener('pause',onPause,true);
   for(const t of ['seeking','waiting','ended','emptied','error','loadstart'])d.addEventListener(t,onDisruption,true);
@@ -133,5 +351,5 @@
   d.addEventListener('visibilitychange',()=>{if(d.hidden)cancel();});
   w.addEventListener('popstate',reset);
   w.addEventListener('pagehide',reset);
-  log('v0.1.0 active (trial)');
+  log('v0.2.0 active (trial)');
 })(window, document);
