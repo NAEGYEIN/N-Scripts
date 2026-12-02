@@ -6,7 +6,7 @@
 
 | 프로젝트 | 상태 | 설명 |
 | --- | --- | --- |
-| [adguard-helper](./adguard-helper/) | Trial v0.1.0 / 실기 미검증 | AdGuard 필터로 해결하기 어려운 웹 이용 방해 요소를 보완하는 독립 userscript. 첫 대상은 Bilibili 강제 일시 정지. |
+| [adguard-helper](./adguard-helper/) | Trial v0.2.0 / 실기 진단 대기 | AdGuard 필터로 해결하기 어려운 웹 이용 방해 요소를 보완하는 독립 userscript. 첫 대상은 Bilibili 강제 일시 정지이며 1회 진단 기능을 내장. |
 | [chatgpt-tweaks](./archive/chatgpt-tweaks/) | Archived / Superseded | Chrome/Brave 확장 `NAEGYEIN/Personal-Extensions/chatgpt-tweaks`로 이관 완료. userscript는 더 이상 실행 기준본이 아님. |
 | [instagram-tweaks](./instagram-tweaks/) | Archived / FAIL | Instagram 웹 보조 스크립트. v1.1.2 정리본 · 기존 실사용 실패 후 개발 종료. 소스 보존용이며 사용 권장하지 않음. |
 | [DCInside-tweaks](./DCInside-tweaks/) | Current | DCInside 레이아웃 보정·클릭 방해 제거·갤러리 즐겨찾기·이미지 댓글 숨김. 현재 v1.3.3. |
@@ -22,7 +22,7 @@
 ## 배포 구조
 
 - 저장소: `NAEGYEIN/N-Scripts`
-- AdGuard Helper: [`adguard-helper/`](./adguard-helper/) — v0.1.0 시험본; [설치](https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/adguard-helper/adguard-helper.user.js), 실기 미검증
+- AdGuard Helper: [`adguard-helper/`](./adguard-helper/) — v0.2.0 진단 시험본; [설치](https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/adguard-helper/adguard-helper.user.js), 실기 진단 대기
 - ChatGPT Tweaks: `archive/chatgpt-tweaks/` — legacy archive; 기존 설치본의 비활성화 업데이트용 파일 2개는 `chatgpt-tweaks/`에 유지
 - Instagram Tweaks: `instagram-tweaks/` — 실사용 FAIL / 개발 종료; 현재 기존 배포 경로에 보존
 - DCInside Tweaks: `DCInside-tweaks/` — current
