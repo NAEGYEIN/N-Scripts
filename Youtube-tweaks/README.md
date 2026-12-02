@@ -1,6 +1,6 @@
 # YouTube Tweaks
 
-현재 기준본: **v1.2.3 (Trial)**
+현재 기준본: **v1.2.4 (Trial)**
 
 YouTube용 Tampermonkey userscript.
 
@@ -44,12 +44,12 @@ YouTube용 Tampermonkey userscript.
 
 ## 설치
 
-[설치 (.user.js)](https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/Youtube-tweaks/youtube-tweaks.user.js)
+[설치 (.user.js)](https://github.com/NAEGYEIN/N-Scripts/raw/refs/heads/main/Youtube-tweaks/youtube-tweaks.user.js)
 
 ## 자동 업데이트
 
-- `@updateURL https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/Youtube-tweaks/youtube-tweaks.meta.js`
-- `@downloadURL https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/Youtube-tweaks/youtube-tweaks.user.js`
+- `@updateURL https://github.com/NAEGYEIN/N-Scripts/raw/refs/heads/main/Youtube-tweaks/youtube-tweaks.meta.js`
+- `@downloadURL https://github.com/NAEGYEIN/N-Scripts/raw/refs/heads/main/Youtube-tweaks/youtube-tweaks.user.js`
 
 ## 대상
 
