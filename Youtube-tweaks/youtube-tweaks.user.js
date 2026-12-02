@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Personal Tools
 // @namespace    local.youtube.personal.tools
-// @version      1.0.0
+// @version      1.0.1
 // @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.0.0';
+    const VERSION = '1.0.1';
 
     const CONFIG = {
         redirectShorts: true,
@@ -297,18 +297,19 @@
        3. VIDEO ROTATE — R (PLAYER FOCUS ONLY)
        ========================================================= */
 
-    let rotated = false;
-    let rotatedVideo = null;
-    let originalTransform = null;
-    let originalTransformOrigin = null;
-    let observedPlayer = null;
+    const ROTATION_ROOT_CLASS = 'ytpt-video-rotated';
+    const ROTATION_SCALE_PROPERTY = '--ytpt-rotate-scale';
+    const ROTATION_STYLE_ID = 'ytpt-rotate-style';
 
-    const playerResizeObserver =
+    let rotated = false;
+    let observedPlayer = null;
+    let observedVideo = null;
+    let rotationFrame = 0;
+
+    const rotationResizeObserver =
         typeof ResizeObserver === 'function'
             ? new ResizeObserver(() => {
-                if (rotated) {
-                    applyRotation();
-                }
+                scheduleRotationLayout();
             })
             : null;
 
@@ -323,64 +324,65 @@
         );
     }
 
-    function rememberOriginalTransform(video) {
-        if (rotatedVideo === video) return;
+    function ensureRotationStyle() {
+        if (document.getElementById(ROTATION_STYLE_ID)) return true;
 
-        restoreVideoTransform();
+        const parent = document.head || document.documentElement;
 
-        rotatedVideo = video;
-        originalTransform = {
-            value: video.style.getPropertyValue('transform'),
-            priority: video.style.getPropertyPriority('transform'),
-        };
-        originalTransformOrigin = {
-            value: video.style.getPropertyValue('transform-origin'),
-            priority: video.style.getPropertyPriority('transform-origin'),
-        };
+        if (!parent) return false;
+
+        const style = document.createElement('style');
+
+        style.id = ROTATION_STYLE_ID;
+        style.textContent =
+            'html.' + ROTATION_ROOT_CLASS +
+            ' #movie_player .html5-video-container > video.html5-main-video {' +
+            'transform: rotate(90deg) scale(var(' +
+            ROTATION_SCALE_PROPERTY +
+            ', 1)) !important;' +
+            'transform-origin: 50% 50% !important;' +
+            '}';
+
+        parent.appendChild(style);
+
+        return true;
     }
 
-    function restoreStyleProperty(element, property, original) {
-        if (!element || !original) return;
-
-        if (original.value) {
-            element.style.setProperty(
-                property,
-                original.value,
-                original.priority
-            );
-        } else {
-            element.style.removeProperty(property);
-        }
-    }
-
-    function restoreVideoTransform() {
-        if (!rotatedVideo) return;
-
-        restoreStyleProperty(
-            rotatedVideo,
-            'transform',
-            originalTransform
-        );
-        restoreStyleProperty(
-            rotatedVideo,
-            'transform-origin',
-            originalTransformOrigin
-        );
-
-        rotatedVideo = null;
-        originalTransform = null;
-        originalTransformOrigin = null;
-    }
-
-    function observePlayerSize(player) {
-        if (!playerResizeObserver || observedPlayer === player) return;
+    function stopObservingRotationTargets() {
+        if (!rotationResizeObserver) return;
 
         if (observedPlayer) {
-            playerResizeObserver.unobserve(observedPlayer);
+            rotationResizeObserver.unobserve(observedPlayer);
         }
 
-        observedPlayer = player;
-        playerResizeObserver.observe(player);
+        if (observedVideo) {
+            rotationResizeObserver.unobserve(observedVideo);
+        }
+
+        observedPlayer = null;
+        observedVideo = null;
+    }
+
+    function observeRotationTargets(player, video) {
+        if (!rotationResizeObserver) return;
+
+        if (observedPlayer !== player) {
+            if (observedPlayer) {
+                rotationResizeObserver.unobserve(observedPlayer);
+            }
+
+            observedPlayer = player;
+            rotationResizeObserver.observe(player);
+        }
+
+        if (observedVideo !== video) {
+            if (observedVideo) {
+                rotationResizeObserver.unobserve(observedVideo);
+            }
+
+            observedVideo = video;
+            rotationResizeObserver.observe(video);
+        }
     }
 
     function rotationScale(player, video) {
@@ -403,45 +405,64 @@
         );
     }
 
-    function applyRotation() {
+    function updateRotationLayout() {
+        if (!rotated) return false;
+
+        const root = document.documentElement;
         const player = getPlayer();
         const video = getVideo(player);
 
-        if (!player || !video) return false;
+        if (!root || !player || !video) return false;
 
-        if (!rotated) {
-            restoreVideoTransform();
-            return true;
-        }
+        observeRotationTargets(player, video);
 
-        rememberOriginalTransform(video);
-        observePlayerSize(player);
-
-        const scale = rotationScale(player, video);
-
-        video.style.setProperty(
-            'transform',
-            'rotate(90deg) scale(' + scale + ')',
-            'important'
-        );
-        video.style.setProperty(
-            'transform-origin',
-            '50% 50%',
-            'important'
+        root.style.setProperty(
+            ROTATION_SCALE_PROPERTY,
+            String(rotationScale(player, video))
         );
 
         return true;
     }
 
+    function scheduleRotationLayout() {
+        if (!rotated || rotationFrame) return;
+
+        rotationFrame = requestAnimationFrame(() => {
+            rotationFrame = 0;
+            updateRotationLayout();
+        });
+    }
+
     function setRotated(nextRotated) {
+        const root = document.documentElement;
+
+        if (!root) return false;
+
         rotated = Boolean(nextRotated);
 
         if (!rotated) {
-            restoreVideoTransform();
+            root.classList.remove(ROTATION_ROOT_CLASS);
+            root.style.removeProperty(ROTATION_SCALE_PROPERTY);
+            stopObservingRotationTargets();
+
+            if (rotationFrame) {
+                cancelAnimationFrame(rotationFrame);
+                rotationFrame = 0;
+            }
+
             return true;
         }
 
-        if (!applyRotation()) {
+        if (!ensureRotationStyle()) {
+            rotated = false;
+            return false;
+        }
+
+        root.classList.add(ROTATION_ROOT_CLASS);
+
+        if (!updateRotationLayout()) {
+            root.classList.remove(ROTATION_ROOT_CLASS);
+            root.style.removeProperty(ROTATION_SCALE_PROPERTY);
             rotated = false;
             return false;
         }
@@ -489,12 +510,14 @@
 
     document.addEventListener(
         'fullscreenchange',
-        () => {
-            if (rotated) {
-                requestAnimationFrame(() => applyRotation());
-            }
-        },
+        scheduleRotationLayout,
         true
+    );
+
+    window.addEventListener(
+        'resize',
+        scheduleRotationLayout,
+        false
     );
 
 
