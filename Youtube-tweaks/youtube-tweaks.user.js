@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Personal Tools
 // @namespace    local.youtube.personal.tools
-// @version      1.2.0
+// @version      1.2.1
 // @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.2.0';
+    const VERSION = '1.2.1';
 
     const CONFIG = {
         redirectShorts: true,
@@ -322,6 +322,8 @@
     let observedWidthHost = null;
     let observedPlayer = null;
     let rotationFrame = 0;
+    let bottomCorrectionFrame = 0;
+    let bottomCorrectionPass = 0;
     let rotateToggleInstallToken = 0;
 
     const rotationResizeObserver =
@@ -441,15 +443,14 @@
             '#' + ROTATE_TOGGLE_ID + ' {',
             'display: inline-flex;',
             'align-items: center;',
-            'gap: 6px;',
-            'height: 36px;',
-            'padding: 0 12px;',
+            'gap: 8px;',
+            'box-sizing: border-box;',
             'margin-right: 8px;',
-            'border: 0;',
-            'border-radius: 18px;',
-            'background: rgba(255,255,255,.10);',
+            'border: 1px solid transparent;',
+            'background: rgba(255,255,255,.14);',
             'color: var(--yt-spec-text-primary, #f1f1f1);',
-            'font: 500 13px Roboto, Arial, sans-serif;',
+            'font-family: Roboto, Arial, sans-serif;',
+            'font-weight: 700;',
             'cursor: pointer;',
             'white-space: nowrap;',
             'flex: none;',
@@ -460,35 +461,37 @@
             '}',
 
             '#' + ROTATE_TOGGLE_ID + ' .ytpt-rotate-light {',
-            'width: 8px;',
-            'height: 8px;',
+            'width: 11px;',
+            'height: 11px;',
             'border-radius: 50%;',
-            'background: #777;',
-            'box-shadow: 0 0 0 2px rgba(119,119,119,.18);',
+            'background: #8a8a8a;',
+            'box-shadow: 0 0 0 2px rgba(138,138,138,.24);',
             '}',
 
             '#' + ROTATE_TOGGLE_ID + '.' +
                 ROTATE_TOGGLE_ON_CLASS + ' {',
-            'background: rgba(128,135,71,.20);',
+            'background: rgba(128,135,71,.55);',
+            'border-color: rgba(210,220,104,.48);',
+            'color: #f3f6c9;',
             '}',
 
             '#' + ROTATE_TOGGLE_ID + '.' +
                 ROTATE_TOGGLE_ON_CLASS +
                 ' .ytpt-rotate-light {',
-            'background: #808747;',
-            'box-shadow: 0 0 0 2px rgba(128,135,71,.25),' +
-                ' 0 0 8px rgba(128,135,71,.55);',
+            'background: #d2dc5d;',
+            'box-shadow: 0 0 0 2px rgba(210,220,93,.35),' +
+                ' 0 0 10px rgba(210,220,93,.9);',
             '}',
 
             '#' + ROTATE_TOGGLE_ID + ' .ytpt-rotate-state {',
-            'font-size: 11px;',
-            'opacity: .72;',
+            'font-weight: 700;',
+            'opacity: .88;',
             '}',
 
             '#' + ROTATE_TOGGLE_ID + '.' +
                 ROTATE_TOGGLE_ON_CLASS +
                 ' .ytpt-rotate-state {',
-            'color: #aeb46d;',
+            'color: #f0f5a9;',
             'opacity: 1;',
             '}',
         ].join('\n');
@@ -850,13 +853,180 @@
         return fitted.width > 0 && fitted.height > 0;
     }
 
+    function cancelBottomCorrection() {
+        if (!bottomCorrectionFrame) return;
+
+        cancelAnimationFrame(bottomCorrectionFrame);
+        bottomCorrectionFrame = 0;
+        bottomCorrectionPass = 0;
+    }
+
+    function scheduleBottomCorrection() {
+        if (!rotated || isFullscreenPlayer(getPlayer())) {
+            cancelBottomCorrection();
+            return;
+        }
+
+        if (bottomCorrectionFrame) return;
+
+        bottomCorrectionFrame = requestAnimationFrame(() => {
+            bottomCorrectionFrame = 0;
+
+            const root = document.documentElement;
+            const player = getPlayer();
+            const video = getVideo(player);
+
+            if (!root || !player || !video || !rotated) {
+                bottomCorrectionPass = 0;
+                return;
+            }
+
+            const sourceAspect = readSourceAspect(video);
+
+            if (!(sourceAspect > 0)) {
+                bottomCorrectionPass = 0;
+                return;
+            }
+
+            const viewport = viewportBounds();
+            const playerRect = player.getBoundingClientRect();
+            const delta =
+                viewport.bottom - playerRect.bottom;
+
+            /*
+             * 예상값이 아니라 적용 후 실제 플레이어 하단을 다시 측정한다.
+             * 남거나 넘친 만큼만 다음 프레임에서 되먹임해 0으로 수렴시킨다.
+             */
+            if (Math.abs(delta) < 0.5) {
+                bottomCorrectionPass = 0;
+                return;
+            }
+
+            const currentWidth = parseFloat(
+                root.style.getPropertyValue(
+                    PLAYER_WIDTH_PROPERTY
+                )
+            );
+            const currentHeight = parseFloat(
+                root.style.getPropertyValue(
+                    PLAYER_HEIGHT_PROPERTY
+                )
+            );
+
+            if (
+                !(currentWidth > 0) ||
+                !(currentHeight > 0)
+            ) {
+                bottomCorrectionPass = 0;
+                return;
+            }
+
+            const nextHeight = Math.max(
+                0,
+                currentHeight + delta
+            );
+            const fitted = fitAspect(
+                currentWidth,
+                nextHeight,
+                1 / sourceAspect
+            );
+
+            setRotationVariables(
+                root,
+                currentWidth,
+                nextHeight,
+                fitted.width,
+                fitted.height
+            );
+
+            bottomCorrectionPass += 1;
+
+            if (bottomCorrectionPass < 6) {
+                scheduleBottomCorrection();
+            } else {
+                bottomCorrectionPass = 0;
+            }
+        });
+    }
+
     function scheduleRotationLayout() {
         if (!rotated || rotationFrame) return;
 
         rotationFrame = requestAnimationFrame(() => {
             rotationFrame = 0;
-            updateRotationLayout();
+
+            if (updateRotationLayout()) {
+                bottomCorrectionPass = 0;
+                scheduleBottomCorrection();
+            }
         });
+    }
+
+    function findRotateToggleReference(button) {
+        const host = button?.parentElement;
+
+        if (!host) return null;
+
+        for (const sibling of host.children) {
+            if (sibling === button) continue;
+
+            const candidates = [];
+
+            if (sibling instanceof HTMLButtonElement) {
+                candidates.push(sibling);
+            }
+
+            candidates.push(
+                ...sibling.querySelectorAll('button')
+            );
+
+            for (const candidate of candidates) {
+                const rect =
+                    candidate.getBoundingClientRect();
+
+                if (
+                    rect.width > 0 &&
+                    rect.height > 0
+                ) {
+                    return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    function syncRotateToggleMetrics() {
+        const button =
+            document.getElementById(ROTATE_TOGGLE_ID);
+
+        if (!button) return;
+
+        const reference =
+            findRotateToggleReference(button);
+
+        if (!reference) return;
+
+        const rect =
+            reference.getBoundingClientRect();
+        const style =
+            getComputedStyle(reference);
+
+        if (!(rect.width > 0 && rect.height > 0)) {
+            return;
+        }
+
+        /*
+         * 좋아요/싫어요 쪽 실제 YouTube 버튼을 측정해
+         * 같은 높이/폭/라운드/글자 크기를 사용한다.
+         */
+        button.style.width = rect.width + 'px';
+        button.style.height = rect.height + 'px';
+        button.style.minWidth = rect.width + 'px';
+        button.style.minHeight = rect.height + 'px';
+        button.style.borderRadius = style.borderRadius;
+        button.style.fontSize = style.fontSize;
+        button.style.lineHeight = style.lineHeight;
     }
 
     function syncRotateToggle() {
@@ -937,6 +1107,7 @@
         }
 
         syncRotateToggle();
+        syncRotateToggleMetrics();
 
         return true;
     }
@@ -970,6 +1141,7 @@
             );
             clearRotationVariables(root);
             stopObservingRotationTargets();
+            cancelBottomCorrection();
 
             if (rotationFrame) {
                 cancelAnimationFrame(rotationFrame);
@@ -993,7 +1165,11 @@
          * Rotate Mode 자체는 ON 상태로 유지한다.
          * loadedmetadata에서 자동 재계산한다.
          */
-        updateRotationLayout();
+        if (updateRotationLayout()) {
+            bottomCorrectionPass = 0;
+            scheduleBottomCorrection();
+        }
+
         syncRotateToggle();
 
         return true;
@@ -1073,7 +1249,10 @@
 
     window.addEventListener(
         'resize',
-        scheduleRotationLayout,
+        () => {
+            scheduleRotationLayout();
+            syncRotateToggleMetrics();
+        },
         false
     );
 
