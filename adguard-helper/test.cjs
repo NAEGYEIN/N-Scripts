@@ -9,7 +9,7 @@ const headerEnd=source.indexOf('// ==/UserScript==')+'// ==/UserScript=='.length
 assert.equal(source.slice(0,headerEnd).trim(),meta.trim());
 assert.match(meta,/\/video\/\*/);
 assert.match(meta,/\/\*\/video\/\*/);
-assert.match(meta,/@version\s+0\.2\.0/);
+assert.match(meta,/@version\s+0\.2\.1/);
 assert.match(meta,/@grant\s+GM_registerMenuCommand/);
 assert.match(meta,/@grant\s+GM_setClipboard/);
 new vm.Script(source);
