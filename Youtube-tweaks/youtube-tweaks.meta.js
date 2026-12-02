@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Personal Tools
 // @namespace    local.youtube.personal.tools
-// @version      1.1.1
+// @version      1.2.0
 // @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
