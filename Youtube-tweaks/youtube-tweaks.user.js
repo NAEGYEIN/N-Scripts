@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         YouTube Personal Tools
+// @name         YouTube Tweaks
 // @namespace    local.youtube.personal.tools
-// @version      1.2.2
+// @version      1.2.3
 // @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.2.2';
+    const VERSION = '1.2.3';
 
     const CONFIG = {
         redirectShorts: true,
@@ -31,7 +31,7 @@
 
     const log = (...args) => {
         if (CONFIG.debug) {
-            console.log('[YT Personal Tools]', ...args);
+            console.log('[YouTube Tweaks]', ...args);
         }
     };
 
@@ -1409,5 +1409,5 @@
         },
     };
 
-    log('YouTube Personal Tools v' + VERSION + ' loaded');
+    log('YouTube Tweaks v' + VERSION + ' loaded');
 })();
