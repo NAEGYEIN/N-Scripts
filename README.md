@@ -10,7 +10,7 @@
 | [chatgpt-tweaks](./archive/chatgpt-tweaks/) | Archived / Superseded | Chrome/Brave 확장 `NAEGYEIN/Personal-Extensions/chatgpt-tweaks`로 이관 완료. userscript는 더 이상 실행 기준본이 아님. |
 | [instagram-tweaks](./instagram-tweaks/) | Archived / FAIL | Instagram 웹 보조 스크립트. v1.1.2 정리본 · 기존 실사용 실패 후 개발 종료. 소스 보존용이며 사용 권장하지 않음. |
 | [DCInside-tweaks](./DCInside-tweaks/) | Current | DCInside 레이아웃 보정·클릭 방해 제거·갤러리 즐겨찾기·이미지 댓글 숨김. 현재 v1.3.3. |
-| [Youtube-tweaks](./Youtube-tweaks/) | Trial v1.2.2 / 실사용 검증 중 | Shorts 일반 플레이어 전환·0.1배속 조절·R 영상 회전·AV1 차단. |
+| [Youtube-tweaks](./Youtube-tweaks/) | Trial v1.2.3 / 실사용 검증 중 | Shorts 일반 플레이어 전환·0.1배속 조절·R 영상 회전·AV1 차단. |
 
 ## 저장소 원칙
 
@@ -27,7 +27,7 @@
 - ChatGPT Tweaks: `archive/chatgpt-tweaks/` — legacy archive; 기존 설치본의 비활성화 업데이트용 파일 2개는 `chatgpt-tweaks/`에 유지
 - Instagram Tweaks: `instagram-tweaks/` — 실사용 FAIL / 개발 종료; 현재 기존 배포 경로에 보존
 - DCInside Tweaks: `DCInside-tweaks/` — current
-- YouTube Tweaks: [`Youtube-tweaks/`](./Youtube-tweaks/) — Trial v1.2.2; [설치](https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/Youtube-tweaks/youtube-tweaks.user.js)
+- YouTube Tweaks: [`Youtube-tweaks/`](./Youtube-tweaks/) — Trial v1.2.3; [설치](https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/Youtube-tweaks/youtube-tweaks.user.js)
 - ChatGPT Tweaks 확장 프로그램 개인정보 처리방침: [`policies/chatgpt-tweaks-privacy.md`](./policies/chatgpt-tweaks-privacy.md)
 
 배포 단계에 들어간 각 프로젝트의 `.user.js`와 `.meta.js`는 해당 프로젝트 폴더 안에서 관리한다. 설계 단계의 프로젝트는 README에 상태와 검증 계획을 기록하며 설치본으로 안내하지 않는다.
