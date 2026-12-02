@@ -1,6 +1,6 @@
 # YouTube Tweaks
 
-현재 기준본: **v1.2.2 (Trial)**
+현재 기준본: **v1.2.3 (Trial)**
 
 YouTube용 Tampermonkey userscript.
 
