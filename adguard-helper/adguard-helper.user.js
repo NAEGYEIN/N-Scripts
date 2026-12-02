@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AdGuard Helper
 // @namespace    https://github.com/NAEGYEIN/N-Scripts/adguard-helper
-// @version      0.2.0
+// @version      0.2.1
 // @description  Unofficial companion for public Bilibili playback interruptions, with on-demand diagnostics.
 // @description:ko AdGuard 비공식 보완: 비리비리 일반 공개 영상 재생 중단 대응 및 필요 시 1회 진단.
 // @match        https://www.bilibili.com/video/*
@@ -20,11 +20,11 @@
 (function boot(w,d) {
   'use strict';
 
-  const VERSION='0.2.0';
+  const VERSION='0.2.1';
   const instanceKey=Symbol.for('naegyein.adguard-helper.instance');
   const diagSessionKey='naegyein.adguard-helper.diag.v1';
   const DIAG_TTL_MS=30*60*1000;
-  const MAX_DIAG_EVENTS=160;
+  const MAX_DIAG_EVENTS=240;
   const PLAYER='.bpx-player-container, #bilibili-player, #playerWrap';
   const LOGIN='.bili-mini-mask, .bili-mini-login-mask, .bili-login-v2-mask, .bili-mini-login, .bili-login-v2-container, .passport-login-pop';
   const CLOSE='.bili-mini-close-icon, .bili-login-close, .bili-mini-login-close, .bili-login-v2-close, .passport-login-close, button[aria-label="关闭"], button[aria-label="Close"]';
@@ -105,15 +105,15 @@
   }
 
   function createDiagnostics(session){
-    const bootAt=now();
-    const events=[];
-    const cleanups=[];
-    let observer=null,expiryTimer=null;
-    let lastProgressAt=-Infinity;
-    let stopped=false;
+    const bootAt=now(),bootWallAt=Date.now();
+    const events=[],cleanups=[],mediaBindings=new Map();
+    let observer=null,expiryTimer=null,playerTimer=null;
+    let lastProgressAt=-Infinity,stopped=false,playerRecord=null;
     const mediaProto=w.HTMLMediaElement&&w.HTMLMediaElement.prototype;
-    const rawPause=mediaProto&&mediaProto.pause;
-    let patchedPause=null;
+    const rawPrototypePause=mediaProto&&mediaProto.pause;
+    let patchedPrototypePause=null;
+    const PROGRESS_LOG_MS=15000;
+    const DIAG_PROMPT=LOGIN+', .passport-login-tip-container, .login-tip, .bpx-player-toast-confirm-login';
 
     function push(type,data={}){
       if(stopped)return;
@@ -121,21 +121,117 @@
       if(events.length>MAX_DIAG_EVENTS)events.shift();
     }
 
-    function observe(type,target,extra={}){
-      push(type,{media:mediaState(target),login:loginState(),...extra});
+    function promptState(){
+      try{
+        const nodes=[...d.querySelectorAll(DIAG_PROMPT)];
+        let visibleCount=0;
+        for(const el of nodes){
+          if(!el.isConnected||!el.getClientRects().length)continue;
+          const s=w.getComputedStyle(el);
+          if(s.display!=='none'&&s.visibility!=='hidden'&&s.visibility!=='collapse'&&s.opacity!=='0')visibleCount++;
+        }
+        return {count:nodes.length,visibleCount};
+      }catch(_){return {count:null,visibleCount:null};}
     }
 
-    if(rawPause){
-      patchedPause=function(){
-        observe('pause-call',this,{stack:sanitizeStack(new Error('pause-call').stack)});
-        return rawPause.apply(this,arguments);
-      };
-      try{mediaProto.pause=patchedPause;}catch(_){patchedPause=null;}
+    function playerState(){
+      const p=w.player;
+      if(!p||typeof p!=='object')return {present:false};
+      const out={present:true,pauseType:typeof p.pause,mediaElementType:typeof p.mediaElement};
+      try{
+        if(typeof p.getMediaInfo==='function'){
+          const info=p.getMediaInfo();
+          const absolutePlayTime=Number(info&&info.absolutePlayTime);
+          const relativePlayTime=Number(info&&info.relativePlayTime);
+          if(Number.isFinite(absolutePlayTime))out.absolutePlayTime=Math.round(absolutePlayTime*1000)/1000;
+          if(Number.isFinite(relativePlayTime))out.relativePlayTime=Math.round(relativePlayTime*1000)/1000;
+        }
+      }catch(_){out.mediaInfoError=true;}
+      return out;
     }
+
+    function observe(type,target,extra={}){
+      push(type,{media:mediaState(target),player:playerState(),login:loginState(),prompt:promptState(),...extra});
+    }
+
+    if(rawPrototypePause){
+      patchedPrototypePause=function(){
+        observe('prototype-pause-call',this,{stack:sanitizeStack(new Error('prototype-pause-call').stack)});
+        return rawPrototypePause.apply(this,arguments);
+      };
+      try{mediaProto.pause=patchedPrototypePause;}catch(_){patchedPrototypePause=null;}
+    }
+
+    function bindMedia(media){
+      if(!(media instanceof w.HTMLMediaElement))return;
+      const existing=mediaBindings.get(media);
+      if(existing&&media.pause===existing.wrapper)return;
+      const original=media.pause;
+      if(typeof original!=='function')return;
+      const ownBefore=Object.prototype.hasOwnProperty.call(media,'pause');
+      const wrapper=function(){
+        observe('media-instance-pause-call',media,{
+          ownPauseBefore:ownBefore,
+          stack:sanitizeStack(new Error('media-instance-pause-call').stack)
+        });
+        return original.apply(this,arguments);
+      };
+      try{
+        media.pause=wrapper;
+        if(media.pause===wrapper){
+          mediaBindings.set(media,{wrapper,original,ownBefore});
+          observe('media-instance-bound',media,{ownPauseBefore:ownBefore});
+        }
+      }catch(_){}
+    }
+
+    function restoreMediaBindings(){
+      for(const [media,record] of mediaBindings){
+        if(media.pause!==record.wrapper)continue;
+        try{
+          if(record.ownBefore)media.pause=record.original;
+          else delete media.pause;
+        }catch(_){}
+      }
+      mediaBindings.clear();
+    }
+
+    function hookPlayer(){
+      if(stopped)return;
+      const p=w.player;
+      if(p&&typeof p==='object'){
+        if(typeof p.pause==='function'&&(!playerRecord||playerRecord.player!==p||p.pause!==playerRecord.wrapper)){
+          const original=p.pause;
+          const wrapper=function(){
+            push('player-pause-call',{
+              player:playerState(),
+              stack:sanitizeStack(new Error('player-pause-call').stack)
+            });
+            return original.apply(this,arguments);
+          };
+          try{
+            p.pause=wrapper;
+            if(p.pause===wrapper){
+              playerRecord={player:p,wrapper,original};
+              push('player-pause-bound',{player:playerState()});
+            }
+          }catch(_){}
+        }
+        try{
+          if(typeof p.mediaElement==='function')bindMedia(p.mediaElement());
+        }catch(_){}
+      }
+      try{
+        for(const media of d.querySelectorAll('video,audio'))bindMedia(media);
+      }catch(_){}
+      playerTimer=w.setTimeout(hookPlayer,250);
+    }
+    hookPlayer();
 
     function onMedia(event){
+      bindMedia(event.target);
       if(event.type==='timeupdate'){
-        if(now()-lastProgressAt<5000)return;
+        if(now()-lastProgressAt<PROGRESS_LOG_MS)return;
         lastProgressAt=now();
       }
       observe('media-'+event.type,event.target);
@@ -156,7 +252,7 @@
     function checkLoginNode(node,action){
       if(!(node instanceof w.Element))return;
       try{
-        if(node.matches(LOGIN)||node.querySelector(LOGIN))push('login-layer-'+action,{login:loginState()});
+        if(node.matches(DIAG_PROMPT)||node.querySelector(DIAG_PROMPT))push('login-layer-'+action,{login:loginState(),prompt:promptState()});
       }catch(_){}
     }
     function startObserver(){
@@ -186,17 +282,17 @@
 
     function report(){
       return JSON.stringify({
-        schema:1,
+        schema:2,
         helperVersion:VERSION,
         site:'bilibili',
         route:routeInfo(),
         diagnostic:{
           startedAt:new Date(session.startedAt).toISOString(),
-          bootDelayMs:Math.max(0,Math.round((Date.now()-session.startedAt))),
+          bootDelayMs:Math.max(0,Math.round(bootWallAt-session.startedAt)),
           generatedAt:new Date().toISOString(),
           eventCount:events.length
         },
-        current:{login:loginState()},
+        current:{player:playerState(),login:loginState(),prompt:promptState()},
         events:events.slice()
       },null,2);
     }
@@ -208,9 +304,16 @@
       observer=null;
       if(expiryTimer!==null)w.clearTimeout(expiryTimer);
       expiryTimer=null;
+      if(playerTimer!==null)w.clearTimeout(playerTimer);
+      playerTimer=null;
       for(const fn of cleanups.splice(0))try{fn();}catch(_){}
-      if(patchedPause&&mediaProto&&mediaProto.pause===patchedPause){
-        try{mediaProto.pause=rawPause;}catch(_){}
+      if(playerRecord&&playerRecord.player.pause===playerRecord.wrapper){
+        try{playerRecord.player.pause=playerRecord.original;}catch(_){}
+      }
+      playerRecord=null;
+      restoreMediaBindings();
+      if(patchedPrototypePause&&mediaProto&&mediaProto.pause===patchedPrototypePause){
+        try{mediaProto.pause=rawPrototypePause;}catch(_){}
       }
     }
 
@@ -351,5 +454,5 @@
   d.addEventListener('visibilitychange',()=>{if(d.hidden)cancel();});
   w.addEventListener('popstate',reset);
   w.addEventListener('pagehide',reset);
-  log('v0.2.0 active (trial)');
+  log('v0.2.1 active (trial)');
 })(window, document);
