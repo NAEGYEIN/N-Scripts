@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Personal Tools
 // @namespace    local.youtube.personal.tools
-// @version      1.1.0
+// @version      1.1.1
 // @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.1.0';
+    const VERSION = '1.1.1';
 
     const CONFIG = {
         redirectShorts: true,
@@ -350,7 +350,7 @@
         style.id = ROTATION_STYLE_ID;
         style.textContent = `
 html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
-    ytd-watch-flexy #player-container-outer {
+    ytd-watch-flexy #player {
     width: var(${PLAYER_WIDTH_PROPERTY}) !important;
     height: var(${PLAYER_HEIGHT_PROPERTY}) !important;
     min-width: 0 !important;
@@ -358,21 +358,49 @@ html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
     max-width: var(${PLAYER_WIDTH_PROPERTY}) !important;
     max-height: var(${PLAYER_HEIGHT_PROPERTY}) !important;
     aspect-ratio: auto !important;
-    padding: 0 !important;
     margin-left: auto !important;
     margin-right: auto !important;
 }
 
 html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy #player-container,
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy #player-container-outer,
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
     ytd-watch-flexy #player-container-inner,
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy ytd-player,
 html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
     ytd-watch-flexy #ytd-player,
 html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
     ytd-watch-flexy #movie_player {
     width: 100% !important;
     height: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
     max-width: none !important;
     max-height: none !important;
+    aspect-ratio: auto !important;
+}
+
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy #player-theater-container,
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy #player-full-bleed-container,
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy #full-bleed-container {
+    height: var(${PLAYER_HEIGHT_PROPERTY}) !important;
+    min-height: var(${PLAYER_HEIGHT_PROPERTY}) !important;
+    max-height: var(${PLAYER_HEIGHT_PROPERTY}) !important;
+}
+
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy #player-container-outer {
+    width: var(${PLAYER_WIDTH_PROPERTY}) !important;
+    height: var(${PLAYER_HEIGHT_PROPERTY}) !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    padding: 0 !important;
 }
 
 html.${ROTATION_ROOT_CLASS}
