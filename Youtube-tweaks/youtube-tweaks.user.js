@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         YouTube Tweaks
 // @namespace    local.youtube.personal.tools
-// @version      1.2.3
+// @version      1.2.4
 // @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
 // @supportURL   https://github.com/NAEGYEIN/N-Scripts/issues
-// @updateURL    https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/Youtube-tweaks/youtube-tweaks.meta.js
-// @downloadURL  https://raw.githubusercontent.com/NAEGYEIN/N-Scripts/main/Youtube-tweaks/youtube-tweaks.user.js
+// @updateURL    https://github.com/NAEGYEIN/N-Scripts/raw/refs/heads/main/Youtube-tweaks/youtube-tweaks.meta.js
+// @downloadURL  https://github.com/NAEGYEIN/N-Scripts/raw/refs/heads/main/Youtube-tweaks/youtube-tweaks.user.js
 // @match        https://www.youtube.com/*
 // @run-at       document-start
 // @grant        none
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.2.3';
+    const VERSION = '1.2.4';
 
     const CONFIG = {
         redirectShorts: true,
