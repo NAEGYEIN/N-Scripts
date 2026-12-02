@@ -112,7 +112,7 @@ test('duplicate bootstrap -> single listeners',f=>{f.start();assert.equal(f.even
 testWith('out of scope -> no listeners',{pathname:'/bangumi/play/ep1'},f=>{assert.equal(f.events.size,0);assert.equal(f.menus.size,0);});
 test('no recovery before playback progression',f=>{f.fire('playing',f.v);f.prompt();f.pause();f.advance(500);assert.equal(f.v.plays,0);});
 
-// v0.2.0 route and on-demand diagnostics.
+// v0.2.1 route and on-demand diagnostics.
 testWith('localized video route is supported',{pathname:'/zh-Hans/video/BVtest/'},f=>{assert.ok(f.events.get('pause')?.length);assert.ok(f.menus.has('AdGuard Helper: 1회 진단 시작'));});
 test('diagnostics are inert by default',f=>{assert.equal(f.Media.prototype.pause,f.nativePause);assert.deepEqual([...f.menus.keys()],['AdGuard Helper: 1회 진단 시작']);});
 test('start diagnostic stores one-tab flag and reloads',f=>{f.menus.get('AdGuard Helper: 1회 진단 시작')();assert.ok(f.store.has('naegyein.adguard-helper.diag.v1'));assert.equal(f.reloads,1);});
@@ -121,14 +121,32 @@ testWith('active diagnostic records pause stack and copies report',{diag:true,pa
   f.v.currentTime=62.5;f.v.pause();f.fire('pause',f.v);
   f.menus.get('AdGuard Helper: 진단 결과 복사·종료')();
   const report=JSON.parse(f.clipboard);
-  assert.equal(report.helperVersion,'0.2.0');
+  assert.equal(report.helperVersion,'0.2.1');
+  assert.equal(report.schema,2);
   assert.equal(report.route.locale,'zh-Hans');
-  assert.ok(report.events.some(e=>e.type==='pause-call'&&e.stack));
+  assert.ok(report.events.some(e=>e.type==='prototype-pause-call'&&e.stack));
   assert.ok(report.events.some(e=>e.type==='media-pause'));
   assert.ok(!f.clipboard.includes('BVsecret'));
   assert.ok(!f.clipboard.includes('token=secret'));
   assert.equal(f.store.has('naegyein.adguard-helper.diag.v1'),false);
   assert.equal(f.Media.prototype.pause,f.nativePause);
+});
+testWith('diagnostic captures player and media instance pause paths',{diag:true},f=>{
+  f.w.player={
+    mediaElement:()=>f.v,
+    getMediaInfo:()=>({absolutePlayTime:60,relativePlayTime:10,playUrl:'secret-token'}),
+    pause(){f.v.pause();}
+  };
+  f.advance(250);
+  f.w.player.pause();
+  f.fire('pause',f.v);
+  f.menus.get('AdGuard Helper: 진단 결과 복사·종료')();
+  const report=JSON.parse(f.clipboard),types=report.events.map(e=>e.type);
+  assert.ok(types.includes('player-pause-call'));
+  assert.ok(types.includes('media-instance-pause-call'));
+  assert.ok(types.includes('prototype-pause-call'));
+  assert.equal(report.current.player.absolutePlayTime,60);
+  assert.ok(!f.clipboard.includes('secret-token'));
 });
 testWith('diagnostic cancel restores native pause',{diag:true},f=>{assert.notEqual(f.Media.prototype.pause,f.nativePause);f.menus.get('AdGuard Helper: 진단 취소')();assert.equal(f.Media.prototype.pause,f.nativePause);assert.equal(f.store.size,0);});
 
