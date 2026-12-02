@@ -319,19 +319,9 @@
         '--ytpt-rotated-video-top';
 
     let rotated = false;
-    let observedWidthHost = null;
-    let observedPlayer = null;
     let rotationFrame = 0;
-    let bottomCorrectionFrame = 0;
-    let bottomCorrectionPass = 0;
+    let rotationVerificationFrame = 0;
     let rotateToggleInstallToken = 0;
-
-    const rotationResizeObserver =
-        typeof ResizeObserver === 'function'
-            ? new ResizeObserver(() => {
-                scheduleRotationLayout();
-            })
-            : null;
 
     function isPlayerFocused(player = getPlayer()) {
         if (!player) return false;
@@ -367,8 +357,8 @@
             'max-width: var(' + PLAYER_WIDTH_PROPERTY + ') !important;',
             'max-height: var(' + PLAYER_HEIGHT_PROPERTY + ') !important;',
             'aspect-ratio: auto !important;',
-            'margin-left: auto !important;',
-            'margin-right: auto !important;',
+            'margin-left: 0 !important;',
+            'margin-right: 0 !important;',
             '}',
 
             'html.' + ROTATION_ROOT_CLASS +
@@ -470,9 +460,9 @@
 
             '#' + ROTATE_TOGGLE_ID + '.' +
                 ROTATE_TOGGLE_ON_CLASS + ' {',
-            'background: rgba(128,135,71,.55);',
-            'border-color: rgba(210,220,104,.48);',
-            'color: #f3f6c9;',
+            'background: rgba(128,135,71,.78);',
+            'border-color: rgba(210,220,104,.72);',
+            'color: #fbffd8;',
             '}',
 
             '#' + ROTATE_TOGGLE_ID + '.' +
@@ -537,21 +527,30 @@
         );
     }
 
-    function contentBoxWidth(element) {
-        if (!element) return 0;
+    function horizontalContentBounds(element) {
+        if (!element) return null;
 
         const rect = element.getBoundingClientRect();
 
-        if (!(rect.width > 0)) return 0;
+        if (!(rect.width > 0)) return null;
 
         const style = getComputedStyle(element);
-        const inset =
+        const left =
+            rect.left +
             (parseFloat(style.paddingLeft) || 0) +
-            (parseFloat(style.paddingRight) || 0) +
-            (parseFloat(style.borderLeftWidth) || 0) +
+            (parseFloat(style.borderLeftWidth) || 0);
+        const right =
+            rect.right -
+            (parseFloat(style.paddingRight) || 0) -
             (parseFloat(style.borderRightWidth) || 0);
 
-        return Math.max(0, rect.width - inset);
+        if (!(right > left)) return null;
+
+        return {
+            left,
+            right,
+            width: right - left,
+        };
     }
 
     function viewportBounds() {
@@ -559,6 +558,8 @@
 
         if (viewport) {
             return {
+                left: viewport.offsetLeft,
+                right: viewport.offsetLeft + viewport.width,
                 top: viewport.offsetTop,
                 bottom: viewport.offsetTop + viewport.height,
                 width: viewport.width,
@@ -567,6 +568,8 @@
         }
 
         return {
+            left: 0,
+            right: window.innerWidth,
             top: 0,
             bottom: window.innerHeight,
             width: window.innerWidth,
@@ -677,61 +680,6 @@
         root.style.removeProperty(VIDEO_TOP_PROPERTY);
     }
 
-    function observeRotationTargets(widthHost, player) {
-        if (!rotationResizeObserver) return;
-
-        if (observedWidthHost !== widthHost) {
-            if (observedWidthHost) {
-                rotationResizeObserver.unobserve(
-                    observedWidthHost
-                );
-            }
-
-            observedWidthHost = widthHost;
-
-            if (observedWidthHost) {
-                rotationResizeObserver.observe(
-                    observedWidthHost
-                );
-            }
-        }
-
-        if (observedPlayer !== player) {
-            if (observedPlayer) {
-                rotationResizeObserver.unobserve(
-                    observedPlayer
-                );
-            }
-
-            observedPlayer = player;
-
-            if (observedPlayer) {
-                rotationResizeObserver.observe(
-                    observedPlayer
-                );
-            }
-        }
-    }
-
-    function stopObservingRotationTargets() {
-        if (!rotationResizeObserver) return;
-
-        if (observedWidthHost) {
-            rotationResizeObserver.unobserve(
-                observedWidthHost
-            );
-        }
-
-        if (observedPlayer) {
-            rotationResizeObserver.unobserve(
-                observedPlayer
-            );
-        }
-
-        observedWidthHost = null;
-        observedPlayer = null;
-    }
-
     function isFullscreenPlayer(player) {
         return Boolean(
             document.fullscreenElement ||
@@ -749,19 +697,30 @@
         const anchorRect = anchor.getBoundingClientRect();
         const widthHost =
             getHorizontalHost(player, layoutFrame);
+        const hostBounds =
+            horizontalContentBounds(widthHost);
 
-        const measuredWidth =
-            contentBoxWidth(widthHost);
+        const candidateLeft =
+            hostBounds?.left ?? anchorRect.left;
+        const candidateRight =
+            hostBounds?.right ?? anchorRect.right;
+
+        const safeLeft = Math.max(
+            viewport.left,
+            candidateLeft
+        );
+        const safeRight = Math.min(
+            viewport.right,
+            candidateRight
+        );
 
         const maxWidth = Math.floor(
-            measuredWidth > 0
-                ? measuredWidth
-                : viewport.width
+            Math.max(0, safeRight - safeLeft)
         );
 
         /*
-         * 플레이어 상단부터 현재 브라우저 viewport 하단까지를
-         * 그대로 세로 플레이어의 가용 높이로 사용한다.
+         * 플레이어 상단부터 현재 viewport 하단까지의 실제 높이를
+         * 사용한다. 임의 여백값은 사용하지 않는다.
          */
         const maxHeight = Math.floor(
             Math.max(
@@ -773,7 +732,9 @@
         return {
             width: maxWidth,
             height: maxHeight,
-            widthHost,
+            left: safeLeft,
+            right: safeRight,
+            bottom: viewport.bottom,
         };
     }
 
@@ -805,18 +766,18 @@
 
         if (fullscreen) {
             const playerRect = player.getBoundingClientRect();
+            const playerWidth = Math.floor(playerRect.width);
+            const playerHeight = Math.floor(playerRect.height);
             const fitted = fitAspect(
-                Math.floor(playerRect.width),
-                Math.floor(playerRect.height),
+                playerWidth,
+                playerHeight,
                 rotatedAspect
             );
 
-            observeRotationTargets(player, player);
-
             setRotationVariables(
                 root,
-                Math.floor(playerRect.width),
-                Math.floor(playerRect.height),
+                playerWidth,
+                playerHeight,
                 fitted.width,
                 fitted.height
             );
@@ -826,22 +787,12 @@
 
         const available =
             availablePortraitFrame(player, layoutFrame);
-
-        observeRotationTargets(
-            available.widthHost,
-            player
-        );
-
         const fitted = fitAspect(
             available.width,
             available.height,
             rotatedAspect
         );
 
-        /*
-         * 플레이어 무대는 현재 viewport 가용 영역을 사용하고,
-         * 실제 회전 영상만 그 안에서 contain 한다.
-         */
         setRotationVariables(
             root,
             available.width,
@@ -853,111 +804,147 @@
         return fitted.width > 0 && fitted.height > 0;
     }
 
-    function cancelBottomCorrection() {
-        if (!bottomCorrectionFrame) return;
+    function cancelRotationVerification() {
+        if (!rotationVerificationFrame) return;
 
-        cancelAnimationFrame(bottomCorrectionFrame);
-        bottomCorrectionFrame = 0;
-        bottomCorrectionPass = 0;
+        cancelAnimationFrame(rotationVerificationFrame);
+        rotationVerificationFrame = 0;
     }
 
-    function scheduleBottomCorrection() {
-        if (!rotated || isFullscreenPlayer(getPlayer())) {
-            cancelBottomCorrection();
-            return;
+    function verifyRotationLayoutOnce() {
+        if (!rotated) return false;
+
+        const root = document.documentElement;
+        const player = getPlayer();
+        const video = getVideo(player);
+        const layoutFrame = getLayoutFrame(player);
+
+        if (!root || !player || !video || !layoutFrame) {
+            return false;
         }
 
-        if (bottomCorrectionFrame) return;
+        const sourceAspect = readSourceAspect(video);
 
-        bottomCorrectionFrame = requestAnimationFrame(() => {
-            bottomCorrectionFrame = 0;
+        if (!(sourceAspect > 0)) {
+            return false;
+        }
 
-            const root = document.documentElement;
-            const player = getPlayer();
-            const video = getVideo(player);
+        const rotatedAspect = 1 / sourceAspect;
+        const playerRect = player.getBoundingClientRect();
 
-            if (!root || !player || !video || !rotated) {
-                bottomCorrectionPass = 0;
-                return;
-            }
-
-            const sourceAspect = readSourceAspect(video);
-
-            if (!(sourceAspect > 0)) {
-                bottomCorrectionPass = 0;
-                return;
-            }
-
-            const viewport = viewportBounds();
-            const playerRect = player.getBoundingClientRect();
-            const delta =
-                viewport.bottom - playerRect.bottom;
-
-            /*
-             * 예상값이 아니라 적용 후 실제 플레이어 하단을 다시 측정한다.
-             * 남거나 넘친 만큼만 다음 프레임에서 되먹임해 0으로 수렴시킨다.
-             */
-            if (Math.abs(delta) < 0.5) {
-                bottomCorrectionPass = 0;
-                return;
-            }
-
-            const currentWidth = parseFloat(
-                root.style.getPropertyValue(
-                    PLAYER_WIDTH_PROPERTY
-                )
-            );
-            const currentHeight = parseFloat(
-                root.style.getPropertyValue(
-                    PLAYER_HEIGHT_PROPERTY
-                )
-            );
-
-            if (
-                !(currentWidth > 0) ||
-                !(currentHeight > 0)
-            ) {
-                bottomCorrectionPass = 0;
-                return;
-            }
-
-            const nextHeight = Math.max(
-                0,
-                currentHeight + delta
-            );
+        if (isFullscreenPlayer(player)) {
+            const playerWidth = Math.floor(playerRect.width);
+            const playerHeight = Math.floor(playerRect.height);
             const fitted = fitAspect(
-                currentWidth,
-                nextHeight,
-                1 / sourceAspect
+                playerWidth,
+                playerHeight,
+                rotatedAspect
             );
 
             setRotationVariables(
                 root,
-                currentWidth,
-                nextHeight,
+                playerWidth,
+                playerHeight,
                 fitted.width,
                 fitted.height
             );
 
-            bottomCorrectionPass += 1;
+            return fitted.width > 0 && fitted.height > 0;
+        }
 
-            if (bottomCorrectionPass < 6) {
-                scheduleBottomCorrection();
-            } else {
-                bottomCorrectionPass = 0;
-            }
-        });
+        const available =
+            availablePortraitFrame(player, layoutFrame);
+        const currentWidth = parseFloat(
+            root.style.getPropertyValue(
+                PLAYER_WIDTH_PROPERTY
+            )
+        );
+        const currentHeight = parseFloat(
+            root.style.getPropertyValue(
+                PLAYER_HEIGHT_PROPERTY
+            )
+        );
+
+        if (
+            !(currentWidth > 0) ||
+            !(currentHeight > 0)
+        ) {
+            return false;
+        }
+
+        const overflowRight =
+            playerRect.right - available.right;
+        const bottomDelta =
+            available.bottom - playerRect.bottom;
+
+        let nextWidth = currentWidth;
+        let nextHeight = currentHeight;
+        let needsCorrection = false;
+
+        if (overflowRight > 0.5) {
+            nextWidth = Math.max(
+                0,
+                currentWidth - overflowRight
+            );
+            needsCorrection = true;
+        }
+
+        if (Math.abs(bottomDelta) >= 0.5) {
+            nextHeight = Math.max(
+                0,
+                currentHeight + bottomDelta
+            );
+            needsCorrection = true;
+        }
+
+        if (!needsCorrection) {
+            return true;
+        }
+
+        nextWidth = Math.floor(nextWidth);
+        nextHeight = Math.floor(nextHeight);
+
+        const fitted = fitAspect(
+            nextWidth,
+            nextHeight,
+            rotatedAspect
+        );
+
+        setRotationVariables(
+            root,
+            nextWidth,
+            nextHeight,
+            fitted.width,
+            fitted.height
+        );
+
+        return fitted.width > 0 && fitted.height > 0;
+    }
+
+    function scheduleRotationVerification() {
+        if (!rotated || rotationVerificationFrame) {
+            return;
+        }
+
+        rotationVerificationFrame =
+            requestAnimationFrame(() => {
+                rotationVerificationFrame = 0;
+                verifyRotationLayoutOnce();
+            });
     }
 
     function scheduleRotationLayout() {
-        if (!rotated || rotationFrame) return;
+        if (!rotated) return;
+
+        cancelRotationVerification();
+
+        if (rotationFrame) return;
 
         rotationFrame = requestAnimationFrame(() => {
             rotationFrame = 0;
 
             if (updateRotationLayout()) {
-                bottomCorrectionPass = 0;
-                scheduleBottomCorrection();
+                scheduleRotationVerification();
             }
         });
     }
@@ -1140,8 +1127,7 @@
                 ROTATION_FULLSCREEN_CLASS
             );
             clearRotationVariables(root);
-            stopObservingRotationTargets();
-            cancelBottomCorrection();
+            cancelRotationVerification();
 
             if (rotationFrame) {
                 cancelAnimationFrame(rotationFrame);
@@ -1166,8 +1152,7 @@
          * loadedmetadata에서 자동 재계산한다.
          */
         if (updateRotationLayout()) {
-            bottomCorrectionPass = 0;
-            scheduleBottomCorrection();
+            scheduleRotationVerification();
         }
 
         syncRotateToggle();
@@ -1230,13 +1215,47 @@
              * Rotate Mode는 영상 이동으로 끄지 않는다.
              * 새 영상 메타데이터가 준비되면 같은 모드로 재맞춤.
              */
-            stopObservingRotationTargets();
-
             if (rotated) {
                 scheduleRotationLayout();
             }
 
             scheduleRotateToggleInstall();
+        },
+        true
+    );
+
+    document.addEventListener(
+        'click',
+        event => {
+            if (!rotated) return;
+
+            const target =
+                event.target instanceof Element
+                    ? event.target
+                    : event.target?.parentElement;
+
+            if (target?.closest?.('.ytp-size-button')) {
+                scheduleRotationLayout();
+            }
+        },
+        true
+    );
+
+    document.addEventListener(
+        'keyup',
+        event => {
+            if (
+                !rotated ||
+                event.code !== 'KeyT' ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.metaKey ||
+                isTextInput(event.target)
+            ) {
+                return;
+            }
+
+            scheduleRotationLayout();
         },
         true
     );
