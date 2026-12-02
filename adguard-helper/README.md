@@ -1,6 +1,6 @@
 # AdGuard Helper
 
-상태: **Trial v0.2.0 / 실기 진단 대기** — 2026-12-02
+상태: **Trial v0.2.1 / 실기 원인 추적 중** — 2026-12-02
 
 AdGuard 필터만으로 해결하기 어려운 웹사이트 동작과 이용 방해 요소를 보완하는 독립 Tampermonkey userscript. AdGuard의 공식 제품이 아니며 AdGuard 설치나 API 연동을 요구하지 않는다.
 
@@ -8,8 +8,9 @@ AdGuard 필터만으로 해결하기 어려운 웹사이트 동작과 이용 방
 
 - v0.1.0 실사용 검증에서 재생 중단이 재발했다.
 - 실제 사용 페이지가 `/zh-Hans/video/...`였는데 v0.1.0은 `/video/...`만 실행 대상으로 잡아 스크립트가 동작하지 않는 조건이 확인됐다.
-- v0.2.0은 기본 영상 주소와 언어 접두사 영상 주소를 모두 지원하고, 별도 진단 스크립트 없이 헬퍼 자체에서 **1회 진단**을 실행할 수 있게 한다.
-- 재생 중단의 최종 원인은 아직 확정하지 않았다. 원인 확인 전 추가 우회 패치를 넣지 않는다.
+- v0.2.0부터 기본 영상 주소와 언어 접두사 영상 주소를 모두 지원하고, 별도 진단 스크립트 없이 헬퍼 자체에서 **1회 진단**을 실행할 수 있다.
+- v0.2.0 실기 진단에서 정상 재생 중 `pause` 이벤트가 발생했지만 프로토타입 `pause()` 호출과 로그인 UI는 잡히지 않았다.
+- v0.2.1은 Bilibili `player.pause`, 실제 영상 객체의 `pause`, 프로토타입 `pause`를 각각 추적하고 플레이어의 숫자형 재생시간 정보만 추가 기록한다. 재생 복구 동작은 아직 추가하지 않는다.
 
 ## 지원 범위
 
@@ -26,11 +27,11 @@ AdGuard 필터만으로 해결하기 어려운 웹사이트 동작과 이용 방
 
 기존 `@name`, `@namespace`, `@updateURL`, `@downloadURL`은 유지한다.
 
-## v0.2.0 메타데이터
+## v0.2.1 메타데이터
 
 | 항목 | 값 |
 | --- | --- |
-| @version | 0.2.0 |
+| @version | 0.2.1 |
 | @match | `https://www.bilibili.com/video/*` |
 | @match | `https://www.bilibili.com/*/video/*` |
 | @run-at | `document-start` |
@@ -54,11 +55,12 @@ AdGuard 필터만으로 해결하기 어려운 웹사이트 동작과 이용 방
 
 ### 진단에서 기록하는 것
 
-- `HTMLMediaElement.pause()` 호출과 정리된 호출 스택
+- Bilibili `player.pause()`, 실제 영상 객체 `pause()`, `HTMLMediaElement.prototype.pause()` 호출과 정리된 호출 스택
 - `playing`, `pause`, `waiting`, `seeking`, `ended`, `error` 등 미디어 이벤트
 - 최근 실제 사용자 입력 종류
 - 로그인 UI의 생성·삭제·표시 변화
 - 정지 시점의 재생시간, `readyState`, `networkState`, 종료·탐색·오류 상태
+- 플레이어가 제공하는 `absolutePlayTime`, `relativePlayTime` 숫자값만 기록하며 `playUrl`은 버린다.
 
 ### 기록하지 않는 것
 
@@ -90,7 +92,7 @@ AdGuard 필터만으로 해결하기 어려운 웹사이트 동작과 이용 방
 | 자발적 로그인 | 정상 로그인 흐름 유지 |
 | 진단 비활성 상태 | 진단용 `pause()` 후킹 없음 |
 | 진단 종료/취소 | 원래 `pause()` 복원, 탭 진단 상태 제거 |
-| 보고서 | URL·BV·토큰 미포함 |
+| 보고서 | URL·BV·토큰 미포함, 세 `pause` 호출 경로 구분 |
 
 검증 명령: `node adguard-helper/test.cjs`. 자동·모의 테스트는 실제 브라우저 E2E를 대체하지 않는다.
 
