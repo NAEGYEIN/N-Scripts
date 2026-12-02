@@ -1,6 +1,6 @@
 # YouTube Tweaks
 
-현재 기준본: **v1.2.4 (Trial)**
+현재 기준본: **v1.2.4**
 
 YouTube용 Tampermonkey userscript.
 
@@ -55,4 +55,9 @@ YouTube용 Tampermonkey userscript.
 
 - `https://www.youtube.com/*`
 
-기존 userscript의 `@name`과 `@namespace`는 설치 정체성 유지를 위해 그대로 사용한다.
+표시 이름은 `YouTube Tweaks`를 사용하며, 기존 설치 식별 연속성을 위해 `@namespace`는 유지한다.
+
+## 알려진 UI 문제
+
+- v1.2.4의 Rotate 버튼은 기능과 ON 시인성은 정상이나, 인접 YouTube 액션 버튼과 구조·정렬이 맞지 않는다.
+- 다음 v1.2.5에서 pill형 `R · ON/OFF`를 단순 원형 `R` 버튼으로 교체하고 관련 데드 코드를 정리할 예정이다.
