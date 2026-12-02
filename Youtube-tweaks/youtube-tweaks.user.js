@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Personal Tools
 // @namespace    local.youtube.personal.tools
-// @version      1.0.1
+// @version      1.1.0
 // @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.0.1';
+    const VERSION = '1.1.0';
 
     const CONFIG = {
         redirectShorts: true,
@@ -298,12 +298,24 @@
        ========================================================= */
 
     const ROTATION_ROOT_CLASS = 'ytpt-video-rotated';
-    const ROTATION_SCALE_PROPERTY = '--ytpt-rotate-scale';
+    const ROTATION_FULLSCREEN_CLASS =
+        'ytpt-video-rotated-fullscreen';
     const ROTATION_STYLE_ID = 'ytpt-rotate-style';
 
+    const PLAYER_WIDTH_PROPERTY =
+        '--ytpt-portrait-player-width';
+    const PLAYER_HEIGHT_PROPERTY =
+        '--ytpt-portrait-player-height';
+    const VIDEO_WIDTH_PROPERTY =
+        '--ytpt-rotated-video-width';
+    const VIDEO_HEIGHT_PROPERTY =
+        '--ytpt-rotated-video-height';
+
+    const sourceAspectCache = new WeakMap();
+
     let rotated = false;
+    let observedLayoutFrame = null;
     let observedPlayer = null;
-    let observedVideo = null;
     let rotationFrame = 0;
 
     const rotationResizeObserver =
@@ -325,7 +337,9 @@
     }
 
     function ensureRotationStyle() {
-        if (document.getElementById(ROTATION_STYLE_ID)) return true;
+        if (document.getElementById(ROTATION_STYLE_ID)) {
+            return true;
+        }
 
         const parent = document.head || document.documentElement;
 
@@ -334,75 +348,243 @@
         const style = document.createElement('style');
 
         style.id = ROTATION_STYLE_ID;
-        style.textContent =
-            'html.' + ROTATION_ROOT_CLASS +
-            ' #movie_player .html5-video-container > video.html5-main-video {' +
-            'transform: rotate(90deg) scale(var(' +
-            ROTATION_SCALE_PROPERTY +
-            ', 1)) !important;' +
-            'transform-origin: 50% 50% !important;' +
-            '}';
+        style.textContent = `
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy #player-container-outer {
+    width: var(${PLAYER_WIDTH_PROPERTY}) !important;
+    height: var(${PLAYER_HEIGHT_PROPERTY}) !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    max-width: var(${PLAYER_WIDTH_PROPERTY}) !important;
+    max-height: var(${PLAYER_HEIGHT_PROPERTY}) !important;
+    aspect-ratio: auto !important;
+    padding: 0 !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+}
+
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy #player-container-inner,
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy #ytd-player,
+html.${ROTATION_ROOT_CLASS}:not(.${ROTATION_FULLSCREEN_CLASS})
+    ytd-watch-flexy #movie_player {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+}
+
+html.${ROTATION_ROOT_CLASS}
+    #movie_player .html5-video-container {
+    width: 100% !important;
+    height: 100% !important;
+}
+
+html.${ROTATION_ROOT_CLASS}
+    #movie_player .html5-video-container > video.html5-main-video {
+    width: var(${VIDEO_WIDTH_PROPERTY}) !important;
+    height: var(${VIDEO_HEIGHT_PROPERTY}) !important;
+    max-width: none !important;
+    max-height: none !important;
+    left: calc(
+        50% - var(${VIDEO_WIDTH_PROPERTY}) / 2
+    ) !important;
+    top: calc(
+        50% - var(${VIDEO_HEIGHT_PROPERTY}) / 2
+    ) !important;
+    transform: rotate(90deg) !important;
+    transform-origin: 50% 50% !important;
+}
+`;
 
         parent.appendChild(style);
 
         return true;
     }
 
-    function stopObservingRotationTargets() {
-        if (!rotationResizeObserver) return;
-
-        if (observedPlayer) {
-            rotationResizeObserver.unobserve(observedPlayer);
-        }
-
-        if (observedVideo) {
-            rotationResizeObserver.unobserve(observedVideo);
-        }
-
-        observedPlayer = null;
-        observedVideo = null;
+    function getLayoutFrame(player = getPlayer()) {
+        return (
+            document.querySelector(
+                'ytd-watch-flexy #player-container-outer'
+            ) ||
+            player
+        );
     }
 
-    function observeRotationTargets(player, video) {
+    function readSourceAspect(video) {
+        if (!video) return 16 / 9;
+
+        const cached = sourceAspectCache.get(video);
+
+        if (cached) return cached;
+
+        let width = video.videoWidth;
+        let height = video.videoHeight;
+
+        if (!(width > 0 && height > 0)) {
+            width = video.offsetWidth;
+            height = video.offsetHeight;
+        }
+
+        const aspect =
+            width > 0 && height > 0
+                ? width / height
+                : 16 / 9;
+
+        sourceAspectCache.set(video, aspect);
+
+        return aspect;
+    }
+
+    function fitAspect(maxWidth, maxHeight, aspect) {
+        if (
+            !(maxWidth > 0) ||
+            !(maxHeight > 0) ||
+            !(aspect > 0)
+        ) {
+            return {
+                width: 0,
+                height: 0,
+            };
+        }
+
+        let width = maxWidth;
+        let height = width / aspect;
+
+        if (height > maxHeight) {
+            height = maxHeight;
+            width = height * aspect;
+        }
+
+        return {
+            width,
+            height,
+        };
+    }
+
+    function setRotationVariables(
+        root,
+        playerWidth,
+        playerHeight,
+        rotatedWidth,
+        rotatedHeight
+    ) {
+        root.style.setProperty(
+            PLAYER_WIDTH_PROPERTY,
+            playerWidth + 'px'
+        );
+        root.style.setProperty(
+            PLAYER_HEIGHT_PROPERTY,
+            playerHeight + 'px'
+        );
+
+        /*
+         * video 요소 자체는 회전 전 크기여야 하므로
+         * 최종 표시 폭/높이를 서로 바꿔 넣는다.
+         */
+        root.style.setProperty(
+            VIDEO_WIDTH_PROPERTY,
+            rotatedHeight + 'px'
+        );
+        root.style.setProperty(
+            VIDEO_HEIGHT_PROPERTY,
+            rotatedWidth + 'px'
+        );
+    }
+
+    function clearRotationVariables(root) {
+        root.style.removeProperty(PLAYER_WIDTH_PROPERTY);
+        root.style.removeProperty(PLAYER_HEIGHT_PROPERTY);
+        root.style.removeProperty(VIDEO_WIDTH_PROPERTY);
+        root.style.removeProperty(VIDEO_HEIGHT_PROPERTY);
+    }
+
+    function observeRotationTargets(layoutFrame, player) {
         if (!rotationResizeObserver) return;
+
+        if (observedLayoutFrame !== layoutFrame) {
+            if (observedLayoutFrame) {
+                rotationResizeObserver.unobserve(
+                    observedLayoutFrame
+                );
+            }
+
+            observedLayoutFrame = layoutFrame;
+
+            if (observedLayoutFrame) {
+                rotationResizeObserver.observe(
+                    observedLayoutFrame
+                );
+            }
+        }
 
         if (observedPlayer !== player) {
             if (observedPlayer) {
-                rotationResizeObserver.unobserve(observedPlayer);
+                rotationResizeObserver.unobserve(
+                    observedPlayer
+                );
             }
 
             observedPlayer = player;
-            rotationResizeObserver.observe(player);
-        }
 
-        if (observedVideo !== video) {
-            if (observedVideo) {
-                rotationResizeObserver.unobserve(observedVideo);
+            if (observedPlayer) {
+                rotationResizeObserver.observe(
+                    observedPlayer
+                );
             }
-
-            observedVideo = video;
-            rotationResizeObserver.observe(video);
         }
     }
 
-    function rotationScale(player, video) {
-        const playerRect = player.getBoundingClientRect();
-        const videoWidth = video.offsetWidth;
-        const videoHeight = video.offsetHeight;
+    function stopObservingRotationTargets() {
+        if (!rotationResizeObserver) return;
 
-        if (
-            playerRect.width <= 0 ||
-            playerRect.height <= 0 ||
-            videoWidth <= 0 ||
-            videoHeight <= 0
-        ) {
-            return 1;
+        if (observedLayoutFrame) {
+            rotationResizeObserver.unobserve(
+                observedLayoutFrame
+            );
         }
 
-        return Math.min(
-            playerRect.width / videoHeight,
-            playerRect.height / videoWidth
+        if (observedPlayer) {
+            rotationResizeObserver.unobserve(
+                observedPlayer
+            );
+        }
+
+        observedLayoutFrame = null;
+        observedPlayer = null;
+    }
+
+    function isFullscreenPlayer(player) {
+        return Boolean(
+            document.fullscreenElement ||
+            player?.closest?.('ytd-watch-flexy[fullscreen]')
         );
+    }
+
+    function availablePortraitFrame(layoutFrame) {
+        const frameRect = layoutFrame.getBoundingClientRect();
+        const hostRect =
+            layoutFrame.parentElement?.getBoundingClientRect();
+
+        const maxWidth =
+            hostRect?.width > 0
+                ? hostRect.width
+                : frameRect.width > 0
+                    ? frameRect.width
+                    : window.innerWidth;
+
+        const top = Math.max(0, frameRect.top);
+
+        const maxHeight = Math.max(
+            160,
+            window.innerHeight - top - 8
+        );
+
+        return {
+            width: maxWidth,
+            height: maxHeight,
+        };
     }
 
     function updateRotationLayout() {
@@ -411,17 +593,58 @@
         const root = document.documentElement;
         const player = getPlayer();
         const video = getVideo(player);
+        const layoutFrame = getLayoutFrame(player);
 
-        if (!root || !player || !video) return false;
+        if (!root || !player || !video || !layoutFrame) {
+            return false;
+        }
 
-        observeRotationTargets(player, video);
+        observeRotationTargets(layoutFrame, player);
 
-        root.style.setProperty(
-            ROTATION_SCALE_PROPERTY,
-            String(rotationScale(player, video))
+        const sourceAspect = readSourceAspect(video);
+        const rotatedAspect = 1 / sourceAspect;
+        const fullscreen = isFullscreenPlayer(player);
+
+        root.classList.toggle(
+            ROTATION_FULLSCREEN_CLASS,
+            fullscreen
         );
 
-        return true;
+        if (fullscreen) {
+            const playerRect = player.getBoundingClientRect();
+            const fitted = fitAspect(
+                playerRect.width,
+                playerRect.height,
+                rotatedAspect
+            );
+
+            setRotationVariables(
+                root,
+                playerRect.width,
+                playerRect.height,
+                fitted.width,
+                fitted.height
+            );
+
+            return fitted.width > 0 && fitted.height > 0;
+        }
+
+        const available = availablePortraitFrame(layoutFrame);
+        const fitted = fitAspect(
+            available.width,
+            available.height,
+            rotatedAspect
+        );
+
+        setRotationVariables(
+            root,
+            fitted.width,
+            fitted.height,
+            fitted.width,
+            fitted.height
+        );
+
+        return fitted.width > 0 && fitted.height > 0;
     }
 
     function scheduleRotationLayout() {
@@ -435,14 +658,18 @@
 
     function setRotated(nextRotated) {
         const root = document.documentElement;
+        const video = getVideo();
 
         if (!root) return false;
 
         rotated = Boolean(nextRotated);
 
         if (!rotated) {
-            root.classList.remove(ROTATION_ROOT_CLASS);
-            root.style.removeProperty(ROTATION_SCALE_PROPERTY);
+            root.classList.remove(
+                ROTATION_ROOT_CLASS,
+                ROTATION_FULLSCREEN_CLASS
+            );
+            clearRotationVariables(root);
             stopObservingRotationTargets();
 
             if (rotationFrame) {
@@ -453,16 +680,25 @@
             return true;
         }
 
-        if (!ensureRotationStyle()) {
+        if (!video || !ensureRotationStyle()) {
             rotated = false;
             return false;
         }
 
+        /*
+         * YouTube가 영상 요소 크기를 바꾸기 전에
+         * 원본 가로/세로 비율을 먼저 기억한다.
+         */
+        readSourceAspect(video);
+
         root.classList.add(ROTATION_ROOT_CLASS);
 
         if (!updateRotationLayout()) {
-            root.classList.remove(ROTATION_ROOT_CLASS);
-            root.style.removeProperty(ROTATION_SCALE_PROPERTY);
+            root.classList.remove(
+                ROTATION_ROOT_CLASS,
+                ROTATION_FULLSCREEN_CLASS
+            );
+            clearRotationVariables(root);
             rotated = false;
             return false;
         }
@@ -497,7 +733,10 @@
 
             consumeShortcut(event);
 
-            log('Video rotation:', rotated ? '90deg' : '0deg');
+            log(
+                'Video rotation:',
+                rotated ? '90deg' : '0deg'
+            );
         },
         true
     );
