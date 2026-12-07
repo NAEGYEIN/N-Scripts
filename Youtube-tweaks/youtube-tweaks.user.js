@@ -319,12 +319,7 @@
         '--ytpt-rotated-video-top';
     const ROTATION_SESSION_KEY =
         'ytpt.rotate-mode';
-    const ROTATION_SETTLE_DELAYS = [
-        0,
-        120,
-        400,
-        1000,
-    ];
+    const ROTATION_VERIFY_MAX_PASSES = 6;
 
     function readStoredRotation() {
         try {
@@ -358,7 +353,7 @@
     let rotated = readStoredRotation();
     let rotationFrame = 0;
     let rotationVerificationFrame = 0;
-    let rotationSettleToken = 0;
+    let rotationVerificationPass = 0;
     let rotationRestoreToken = 0;
     let rotateToggleInstallToken = 0;
 
@@ -726,101 +721,55 @@
         );
     }
 
-    function withNativePlayerLayout(callback) {
-        const root = document.documentElement;
+    function availablePortraitFrame(player, layoutFrame) {
+        const viewport = viewportBounds();
+        const anchor =
+            getWatchFlexy(player)?.querySelector('#player') ||
+            layoutFrame ||
+            player;
 
-        if (
-            !root ||
-            !root.classList.contains(
-                ROTATION_ROOT_CLASS
-            )
-        ) {
-            return callback();
-        }
+        const anchorRect = anchor.getBoundingClientRect();
+        const widthHost =
+            getHorizontalHost(player, layoutFrame);
+        const hostBounds =
+            horizontalContentBounds(widthHost);
 
-        const hadFullscreenClass =
-            root.classList.contains(
-                ROTATION_FULLSCREEN_CLASS
-            );
+        const candidateLeft =
+            hostBounds?.left ?? anchorRect.left;
+        const candidateRight =
+            hostBounds?.right ?? anchorRect.right;
 
-        /*
-         * 현재 회전 CSS로 이미 바뀐 플레이어 크기를 다시 측정하면
-         * 영상 전환마다 그 값이 다음 계산의 입력이 되어 누적 오차가
-         * 생길 수 있다. 같은 프레임 안에서 회전 CSS만 잠시 빼고
-         * YouTube 본래 레이아웃을 기준으로 가용 영역을 측정한다.
-         */
-        root.classList.remove(
-            ROTATION_ROOT_CLASS,
-            ROTATION_FULLSCREEN_CLASS
+        const safeLeft = Math.max(
+            viewport.left,
+            candidateLeft
+        );
+        const safeRight = Math.min(
+            viewport.right,
+            candidateRight
         );
 
-        try {
-            return callback();
-        } finally {
-            root.classList.add(
-                ROTATION_ROOT_CLASS
-            );
+        const maxWidth = Math.floor(
+            Math.max(0, safeRight - safeLeft)
+        );
 
-            if (hadFullscreenClass) {
-                root.classList.add(
-                    ROTATION_FULLSCREEN_CLASS
-                );
-            }
-        }
-    }
+        /*
+         * 플레이어 상단부터 현재 viewport 하단까지의 실제 높이를
+         * 사용한다. 임의 여백값은 사용하지 않는다.
+         */
+        const maxHeight = Math.floor(
+            Math.max(
+                0,
+                viewport.bottom - anchorRect.top
+            )
+        );
 
-    function availablePortraitFrame(player, layoutFrame) {
-        return withNativePlayerLayout(() => {
-            const viewport = viewportBounds();
-            const anchor =
-                getWatchFlexy(player)?.querySelector('#player') ||
-                layoutFrame ||
-                player;
-
-            const anchorRect =
-                anchor.getBoundingClientRect();
-            const widthHost =
-                getHorizontalHost(player, layoutFrame);
-            const hostBounds =
-                horizontalContentBounds(widthHost);
-
-            const candidateLeft =
-                hostBounds?.left ?? anchorRect.left;
-            const candidateRight =
-                hostBounds?.right ?? anchorRect.right;
-
-            const safeLeft = Math.max(
-                viewport.left,
-                candidateLeft
-            );
-            const safeRight = Math.min(
-                viewport.right,
-                candidateRight
-            );
-
-            const maxWidth = Math.floor(
-                Math.max(0, safeRight - safeLeft)
-            );
-
-            /*
-             * 플레이어 상단부터 현재 viewport 하단까지의 실제 높이를
-             * 사용한다. 임의 여백값은 사용하지 않는다.
-             */
-            const maxHeight = Math.floor(
-                Math.max(
-                    0,
-                    viewport.bottom - anchorRect.top
-                )
-            );
-
-            return {
-                width: maxWidth,
-                height: maxHeight,
-                left: safeLeft,
-                right: safeRight,
-                bottom: viewport.bottom,
-            };
-        });
+        return {
+            width: maxWidth,
+            height: maxHeight,
+            left: safeLeft,
+            right: safeRight,
+            bottom: viewport.bottom,
+        };
     }
 
     function updateRotationLayout() {
@@ -890,14 +839,16 @@
     }
 
     function cancelRotationVerification() {
-        if (!rotationVerificationFrame) return;
+        if (rotationVerificationFrame) {
+            cancelAnimationFrame(rotationVerificationFrame);
+            rotationVerificationFrame = 0;
+        }
 
-        cancelAnimationFrame(rotationVerificationFrame);
-        rotationVerificationFrame = 0;
+        rotationVerificationPass = 0;
     }
 
     function verifyRotationLayoutOnce() {
-        if (!rotated) return false;
+        if (!rotated) return true;
 
         const root = document.documentElement;
         const player = getPlayer();
@@ -905,13 +856,13 @@
         const layoutFrame = getLayoutFrame(player);
 
         if (!root || !player || !video || !layoutFrame) {
-            return false;
+            return true;
         }
 
         const sourceAspect = readSourceAspect(video);
 
         if (!(sourceAspect > 0)) {
-            return false;
+            return true;
         }
 
         const rotatedAspect = 1 / sourceAspect;
@@ -934,7 +885,7 @@
                 fitted.height
             );
 
-            return fitted.width > 0 && fitted.height > 0;
+            return true;
         }
 
         const available =
@@ -954,7 +905,7 @@
             !(currentWidth > 0) ||
             !(currentHeight > 0)
         ) {
-            return false;
+            return true;
         }
 
         const overflowRight =
@@ -1003,7 +954,12 @@
             fitted.height
         );
 
-        return fitted.width > 0 && fitted.height > 0;
+        /*
+         * 이번 프레임에서 보정값을 적용했다.
+         * 실제 플레이어 하단이 0.5px 이내로 들어왔는지는
+         * 다음 프레임의 레이아웃 결과를 다시 측정해 판정한다.
+         */
+        return false;
     }
 
     function scheduleRotationVerification() {
@@ -1014,7 +970,30 @@
         rotationVerificationFrame =
             requestAnimationFrame(() => {
                 rotationVerificationFrame = 0;
-                verifyRotationLayoutOnce();
+
+                if (!rotated) {
+                    rotationVerificationPass = 0;
+                    return;
+                }
+
+                const stable =
+                    verifyRotationLayoutOnce();
+
+                if (stable) {
+                    rotationVerificationPass = 0;
+                    return;
+                }
+
+                rotationVerificationPass += 1;
+
+                if (
+                    rotationVerificationPass <
+                    ROTATION_VERIFY_MAX_PASSES
+                ) {
+                    scheduleRotationVerification();
+                } else {
+                    rotationVerificationPass = 0;
+                }
             });
     }
 
@@ -1032,29 +1011,6 @@
                 scheduleRotationVerification();
             }
         });
-    }
-
-    function cancelRotationSettle() {
-        rotationSettleToken += 1;
-    }
-
-    function scheduleRotationSettle() {
-        if (!rotated) return;
-
-        const token = ++rotationSettleToken;
-
-        for (const delay of ROTATION_SETTLE_DELAYS) {
-            setTimeout(() => {
-                if (
-                    token !== rotationSettleToken ||
-                    !rotated
-                ) {
-                    return;
-                }
-
-                scheduleRotationLayout();
-            }, delay);
-        }
     }
 
     function scheduleNativePlayerRestore() {
@@ -1260,7 +1216,6 @@
 
         if (!rotated) {
             storeRotatedState(false);
-            cancelRotationSettle();
 
             root.classList.remove(
                 ROTATION_ROOT_CLASS,
@@ -1299,10 +1254,10 @@
          * 새 영상의 실제 비율/레이아웃에 다시 맞춘다.
          */
         if (updateRotationLayout()) {
+            rotationVerificationPass = 0;
             scheduleRotationVerification();
         }
 
-        scheduleRotationSettle();
         syncRotateToggle();
 
         return true;
@@ -1350,7 +1305,7 @@
                 rotated &&
                 event.target instanceof HTMLVideoElement
             ) {
-                scheduleRotationSettle();
+                scheduleRotationLayout();
             }
         },
         true
@@ -1361,11 +1316,11 @@
         () => {
             /*
              * Rotate Mode는 영상 이동으로 끄지 않는다.
-             * YouTube SPA 레이아웃이 늦게 정착하는 경우까지
-             * 같은 모드로 다시 측정해 창맞춤한다.
+             * 새 영상 레이아웃을 계산한 뒤 실제 하단 오차가
+             * 남는 동안에만 제한된 프레임 수만큼 재확인한다.
              */
             if (rotated) {
-                scheduleRotationSettle();
+                scheduleRotationLayout();
             }
 
             scheduleRotateToggleInstall();
