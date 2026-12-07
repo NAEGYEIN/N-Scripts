@@ -317,10 +317,49 @@
         '--ytpt-rotated-video-left';
     const VIDEO_TOP_PROPERTY =
         '--ytpt-rotated-video-top';
+    const ROTATION_SESSION_KEY =
+        'ytpt.rotate-mode';
+    const ROTATION_SETTLE_DELAYS = [
+        0,
+        120,
+        400,
+        1000,
+    ];
 
-    let rotated = false;
+    function readStoredRotation() {
+        try {
+            return (
+                sessionStorage.getItem(
+                    ROTATION_SESSION_KEY
+                ) === '1'
+            );
+        } catch {
+            return false;
+        }
+    }
+
+    function storeRotatedState(value) {
+        try {
+            if (value) {
+                sessionStorage.setItem(
+                    ROTATION_SESSION_KEY,
+                    '1'
+                );
+            } else {
+                sessionStorage.removeItem(
+                    ROTATION_SESSION_KEY
+                );
+            }
+        } catch {
+            // Same-tab persistence is best-effort only.
+        }
+    }
+
+    let rotated = readStoredRotation();
     let rotationFrame = 0;
     let rotationVerificationFrame = 0;
+    let rotationSettleToken = 0;
+    let rotationRestoreToken = 0;
     let rotateToggleInstallToken = 0;
 
     function isPlayerFocused(player = getPlayer()) {
@@ -687,55 +726,101 @@
         );
     }
 
-    function availablePortraitFrame(player, layoutFrame) {
-        const viewport = viewportBounds();
-        const anchor =
-            getWatchFlexy(player)?.querySelector('#player') ||
-            layoutFrame ||
-            player;
+    function withNativePlayerLayout(callback) {
+        const root = document.documentElement;
 
-        const anchorRect = anchor.getBoundingClientRect();
-        const widthHost =
-            getHorizontalHost(player, layoutFrame);
-        const hostBounds =
-            horizontalContentBounds(widthHost);
+        if (
+            !root ||
+            !root.classList.contains(
+                ROTATION_ROOT_CLASS
+            )
+        ) {
+            return callback();
+        }
 
-        const candidateLeft =
-            hostBounds?.left ?? anchorRect.left;
-        const candidateRight =
-            hostBounds?.right ?? anchorRect.right;
-
-        const safeLeft = Math.max(
-            viewport.left,
-            candidateLeft
-        );
-        const safeRight = Math.min(
-            viewport.right,
-            candidateRight
-        );
-
-        const maxWidth = Math.floor(
-            Math.max(0, safeRight - safeLeft)
-        );
+        const hadFullscreenClass =
+            root.classList.contains(
+                ROTATION_FULLSCREEN_CLASS
+            );
 
         /*
-         * 플레이어 상단부터 현재 viewport 하단까지의 실제 높이를
-         * 사용한다. 임의 여백값은 사용하지 않는다.
+         * 현재 회전 CSS로 이미 바뀐 플레이어 크기를 다시 측정하면
+         * 영상 전환마다 그 값이 다음 계산의 입력이 되어 누적 오차가
+         * 생길 수 있다. 같은 프레임 안에서 회전 CSS만 잠시 빼고
+         * YouTube 본래 레이아웃을 기준으로 가용 영역을 측정한다.
          */
-        const maxHeight = Math.floor(
-            Math.max(
-                0,
-                viewport.bottom - anchorRect.top
-            )
+        root.classList.remove(
+            ROTATION_ROOT_CLASS,
+            ROTATION_FULLSCREEN_CLASS
         );
 
-        return {
-            width: maxWidth,
-            height: maxHeight,
-            left: safeLeft,
-            right: safeRight,
-            bottom: viewport.bottom,
-        };
+        try {
+            return callback();
+        } finally {
+            root.classList.add(
+                ROTATION_ROOT_CLASS
+            );
+
+            if (hadFullscreenClass) {
+                root.classList.add(
+                    ROTATION_FULLSCREEN_CLASS
+                );
+            }
+        }
+    }
+
+    function availablePortraitFrame(player, layoutFrame) {
+        return withNativePlayerLayout(() => {
+            const viewport = viewportBounds();
+            const anchor =
+                getWatchFlexy(player)?.querySelector('#player') ||
+                layoutFrame ||
+                player;
+
+            const anchorRect =
+                anchor.getBoundingClientRect();
+            const widthHost =
+                getHorizontalHost(player, layoutFrame);
+            const hostBounds =
+                horizontalContentBounds(widthHost);
+
+            const candidateLeft =
+                hostBounds?.left ?? anchorRect.left;
+            const candidateRight =
+                hostBounds?.right ?? anchorRect.right;
+
+            const safeLeft = Math.max(
+                viewport.left,
+                candidateLeft
+            );
+            const safeRight = Math.min(
+                viewport.right,
+                candidateRight
+            );
+
+            const maxWidth = Math.floor(
+                Math.max(0, safeRight - safeLeft)
+            );
+
+            /*
+             * 플레이어 상단부터 현재 viewport 하단까지의 실제 높이를
+             * 사용한다. 임의 여백값은 사용하지 않는다.
+             */
+            const maxHeight = Math.floor(
+                Math.max(
+                    0,
+                    viewport.bottom - anchorRect.top
+                )
+            );
+
+            return {
+                width: maxWidth,
+                height: maxHeight,
+                left: safeLeft,
+                right: safeRight,
+                bottom: viewport.bottom,
+            };
+        });
     }
 
     function updateRotationLayout() {
@@ -949,6 +1034,58 @@
         });
     }
 
+    function cancelRotationSettle() {
+        rotationSettleToken += 1;
+    }
+
+    function scheduleRotationSettle() {
+        if (!rotated) return;
+
+        const token = ++rotationSettleToken;
+
+        for (const delay of ROTATION_SETTLE_DELAYS) {
+            setTimeout(() => {
+                if (
+                    token !== rotationSettleToken ||
+                    !rotated
+                ) {
+                    return;
+                }
+
+                scheduleRotationLayout();
+            }, delay);
+        }
+    }
+
+    function scheduleNativePlayerRestore() {
+        const token = ++rotationRestoreToken;
+
+        const pulse = () => {
+            if (
+                token !== rotationRestoreToken ||
+                rotated
+            ) {
+                return;
+            }
+
+            /*
+             * 회전 CSS를 제거한 뒤 YouTube가 자체 플레이어 크기와
+             * video inline geometry를 다시 계산하게 한다.
+             */
+            window.dispatchEvent(
+                new Event('resize')
+            );
+        };
+
+        requestAnimationFrame(() => {
+            pulse();
+            requestAnimationFrame(pulse);
+        });
+
+        setTimeout(pulse, 120);
+        setTimeout(pulse, 500);
+    }
+
     function findRotateToggleReference(button) {
         const host = button?.parentElement;
 
@@ -1122,6 +1259,9 @@
         rotated = Boolean(nextRotated);
 
         if (!rotated) {
+            storeRotatedState(false);
+            cancelRotationSettle();
+
             root.classList.remove(
                 ROTATION_ROOT_CLASS,
                 ROTATION_FULLSCREEN_CLASS
@@ -1135,26 +1275,34 @@
             }
 
             syncRotateToggle();
+            scheduleNativePlayerRestore();
+
             return true;
         }
 
+        rotationRestoreToken += 1;
+
         if (!ensureRotationStyle()) {
             rotated = false;
+            storeRotatedState(false);
             syncRotateToggle();
             return false;
         }
 
+        storeRotatedState(true);
         root.classList.add(ROTATION_ROOT_CLASS);
 
         /*
          * 영상 메타데이터가 아직 준비되지 않았어도
          * Rotate Mode 자체는 ON 상태로 유지한다.
-         * loadedmetadata에서 자동 재계산한다.
+         * loadedmetadata 및 영상 전환 후 지연 재계산으로
+         * 새 영상의 실제 비율/레이아웃에 다시 맞춘다.
          */
         if (updateRotationLayout()) {
             scheduleRotationVerification();
         }
 
+        scheduleRotationSettle();
         syncRotateToggle();
 
         return true;
@@ -1202,7 +1350,7 @@
                 rotated &&
                 event.target instanceof HTMLVideoElement
             ) {
-                scheduleRotationLayout();
+                scheduleRotationSettle();
             }
         },
         true
@@ -1213,10 +1361,11 @@
         () => {
             /*
              * Rotate Mode는 영상 이동으로 끄지 않는다.
-             * 새 영상 메타데이터가 준비되면 같은 모드로 재맞춤.
+             * YouTube SPA 레이아웃이 늦게 정착하는 경우까지
+             * 같은 모드로 다시 측정해 창맞춤한다.
              */
             if (rotated) {
-                scheduleRotationLayout();
+                scheduleRotationSettle();
             }
 
             scheduleRotateToggleInstall();
@@ -1280,6 +1429,14 @@
         scheduleRotationLayout,
         false
     );
+
+    if (rotated) {
+        /*
+         * 같은 탭에서 전체 페이지 이동/새로고침이 발생해도
+         * 사용자가 R로 끄기 전까지 Rotate Mode를 복원한다.
+         */
+        setRotated(true);
+    }
 
     if (document.readyState === 'loading') {
         document.addEventListener(
