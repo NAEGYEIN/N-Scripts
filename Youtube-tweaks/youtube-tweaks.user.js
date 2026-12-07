@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks
 // @namespace    local.youtube.personal.tools
-// @version      1.2.4
+// @version      1.2.5
 // @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.2.4';
+    const VERSION = '1.2.5';
 
     const CONFIG = {
         redirectShorts: true,
@@ -317,10 +317,44 @@
         '--ytpt-rotated-video-left';
     const VIDEO_TOP_PROPERTY =
         '--ytpt-rotated-video-top';
+    const ROTATION_SESSION_KEY =
+        'ytpt.rotate-mode';
+    const ROTATION_VERIFY_MAX_PASSES = 6;
 
-    let rotated = false;
+    function readStoredRotation() {
+        try {
+            return (
+                sessionStorage.getItem(
+                    ROTATION_SESSION_KEY
+                ) === '1'
+            );
+        } catch {
+            return false;
+        }
+    }
+
+    function storeRotatedState(value) {
+        try {
+            if (value) {
+                sessionStorage.setItem(
+                    ROTATION_SESSION_KEY,
+                    '1'
+                );
+            } else {
+                sessionStorage.removeItem(
+                    ROTATION_SESSION_KEY
+                );
+            }
+        } catch {
+            // Same-tab persistence is best-effort only.
+        }
+    }
+
+    let rotated = readStoredRotation();
     let rotationFrame = 0;
     let rotationVerificationFrame = 0;
+    let rotationVerificationPass = 0;
+    let rotationRestoreToken = 0;
     let rotateToggleInstallToken = 0;
 
     function isPlayerFocused(player = getPlayer()) {
@@ -805,14 +839,16 @@
     }
 
     function cancelRotationVerification() {
-        if (!rotationVerificationFrame) return;
+        if (rotationVerificationFrame) {
+            cancelAnimationFrame(rotationVerificationFrame);
+            rotationVerificationFrame = 0;
+        }
 
-        cancelAnimationFrame(rotationVerificationFrame);
-        rotationVerificationFrame = 0;
+        rotationVerificationPass = 0;
     }
 
     function verifyRotationLayoutOnce() {
-        if (!rotated) return false;
+        if (!rotated) return true;
 
         const root = document.documentElement;
         const player = getPlayer();
@@ -820,13 +856,13 @@
         const layoutFrame = getLayoutFrame(player);
 
         if (!root || !player || !video || !layoutFrame) {
-            return false;
+            return true;
         }
 
         const sourceAspect = readSourceAspect(video);
 
         if (!(sourceAspect > 0)) {
-            return false;
+            return true;
         }
 
         const rotatedAspect = 1 / sourceAspect;
@@ -849,7 +885,7 @@
                 fitted.height
             );
 
-            return fitted.width > 0 && fitted.height > 0;
+            return true;
         }
 
         const available =
@@ -869,7 +905,7 @@
             !(currentWidth > 0) ||
             !(currentHeight > 0)
         ) {
-            return false;
+            return true;
         }
 
         const overflowRight =
@@ -918,7 +954,12 @@
             fitted.height
         );
 
-        return fitted.width > 0 && fitted.height > 0;
+        /*
+         * 이번 프레임에서 보정값을 적용했다.
+         * 실제 플레이어 하단이 0.5px 이내로 들어왔는지는
+         * 다음 프레임의 레이아웃 결과를 다시 측정해 판정한다.
+         */
+        return false;
     }
 
     function scheduleRotationVerification() {
@@ -929,7 +970,30 @@
         rotationVerificationFrame =
             requestAnimationFrame(() => {
                 rotationVerificationFrame = 0;
-                verifyRotationLayoutOnce();
+
+                if (!rotated) {
+                    rotationVerificationPass = 0;
+                    return;
+                }
+
+                const stable =
+                    verifyRotationLayoutOnce();
+
+                if (stable) {
+                    rotationVerificationPass = 0;
+                    return;
+                }
+
+                rotationVerificationPass += 1;
+
+                if (
+                    rotationVerificationPass <
+                    ROTATION_VERIFY_MAX_PASSES
+                ) {
+                    scheduleRotationVerification();
+                } else {
+                    rotationVerificationPass = 0;
+                }
             });
     }
 
@@ -947,6 +1011,35 @@
                 scheduleRotationVerification();
             }
         });
+    }
+
+    function scheduleNativePlayerRestore() {
+        const token = ++rotationRestoreToken;
+
+        const pulse = () => {
+            if (
+                token !== rotationRestoreToken ||
+                rotated
+            ) {
+                return;
+            }
+
+            /*
+             * 회전 CSS를 제거한 뒤 YouTube가 자체 플레이어 크기와
+             * video inline geometry를 다시 계산하게 한다.
+             */
+            window.dispatchEvent(
+                new Event('resize')
+            );
+        };
+
+        requestAnimationFrame(() => {
+            pulse();
+            requestAnimationFrame(pulse);
+        });
+
+        setTimeout(pulse, 120);
+        setTimeout(pulse, 500);
     }
 
     function findRotateToggleReference(button) {
@@ -1122,6 +1215,8 @@
         rotated = Boolean(nextRotated);
 
         if (!rotated) {
+            storeRotatedState(false);
+
             root.classList.remove(
                 ROTATION_ROOT_CLASS,
                 ROTATION_FULLSCREEN_CLASS
@@ -1135,23 +1230,31 @@
             }
 
             syncRotateToggle();
+            scheduleNativePlayerRestore();
+
             return true;
         }
 
+        rotationRestoreToken += 1;
+
         if (!ensureRotationStyle()) {
             rotated = false;
+            storeRotatedState(false);
             syncRotateToggle();
             return false;
         }
 
+        storeRotatedState(true);
         root.classList.add(ROTATION_ROOT_CLASS);
 
         /*
          * 영상 메타데이터가 아직 준비되지 않았어도
          * Rotate Mode 자체는 ON 상태로 유지한다.
-         * loadedmetadata에서 자동 재계산한다.
+         * loadedmetadata 및 영상 전환 후 지연 재계산으로
+         * 새 영상의 실제 비율/레이아웃에 다시 맞춘다.
          */
         if (updateRotationLayout()) {
+            rotationVerificationPass = 0;
             scheduleRotationVerification();
         }
 
@@ -1213,7 +1316,8 @@
         () => {
             /*
              * Rotate Mode는 영상 이동으로 끄지 않는다.
-             * 새 영상 메타데이터가 준비되면 같은 모드로 재맞춤.
+             * 새 영상 레이아웃을 계산한 뒤 실제 하단 오차가
+             * 남는 동안에만 제한된 프레임 수만큼 재확인한다.
              */
             if (rotated) {
                 scheduleRotationLayout();
@@ -1280,6 +1384,14 @@
         scheduleRotationLayout,
         false
     );
+
+    if (rotated) {
+        /*
+         * 같은 탭에서 전체 페이지 이동/새로고침이 발생해도
+         * 사용자가 R로 끄기 전까지 Rotate Mode를 복원한다.
+         */
+        setRotated(true);
+    }
 
     if (document.readyState === 'loading') {
         document.addEventListener(
