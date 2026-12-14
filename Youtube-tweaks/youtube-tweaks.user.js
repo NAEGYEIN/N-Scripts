@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks
 // @namespace    local.youtube.personal.tools
-// @version      1.2.5
+// @version      1.2.6
 // @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.2.5';
+    const VERSION = '1.2.6';
 
     const CONFIG = {
         redirectShorts: true,
@@ -356,6 +356,18 @@
     let rotationVerificationPass = 0;
     let rotationRestoreToken = 0;
     let rotateToggleInstallToken = 0;
+    let rotationScope = null;
+    let actionObserver = null;
+    let actionWatch = null;
+
+    function clearRotationEffects() {
+        const root = document.documentElement;
+        rotationScope?.classList.remove('ytpt-active-watch');
+        rotationScope = null;
+        if (!root) return;
+        root.classList.remove(ROTATION_ROOT_CLASS, ROTATION_FULLSCREEN_CLASS);
+        clearRotationVariables(root);
+    }
 
     function isPlayerFocused(player = getPlayer()) {
         if (!player) return false;
@@ -383,7 +395,7 @@
         style.textContent = [
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy #player {',
+                ' ytd-watch-flexy.ytpt-active-watch #player {',
             'width: var(' + PLAYER_WIDTH_PROPERTY + ') !important;',
             'height: var(' + PLAYER_HEIGHT_PROPERTY + ') !important;',
             'min-width: 0 !important;',
@@ -391,28 +403,27 @@
             'max-width: var(' + PLAYER_WIDTH_PROPERTY + ') !important;',
             'max-height: var(' + PLAYER_HEIGHT_PROPERTY + ') !important;',
             'aspect-ratio: auto !important;',
-            'margin-left: 0 !important;',
-            'margin-right: 0 !important;',
+            'margin-inline: auto !important;',
             '}',
 
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy #player-container,',
+                ' ytd-watch-flexy.ytpt-active-watch #player-container,',
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy #player-container-outer,',
+                ' ytd-watch-flexy.ytpt-active-watch #player-container-outer,',
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy #player-container-inner,',
+                ' ytd-watch-flexy.ytpt-active-watch #player-container-inner,',
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy ytd-player,',
+                ' ytd-watch-flexy.ytpt-active-watch ytd-player,',
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy #ytd-player,',
+                ' ytd-watch-flexy.ytpt-active-watch #ytd-player,',
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy #movie_player {',
+                ' ytd-watch-flexy.ytpt-active-watch #movie_player {',
             'width: 100% !important;',
             'height: 100% !important;',
             'min-width: 0 !important;',
@@ -424,13 +435,13 @@
 
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy #player-theater-container,',
+                ' ytd-watch-flexy.ytpt-active-watch #player-theater-container,',
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy #player-full-bleed-container,',
+                ' ytd-watch-flexy.ytpt-active-watch #player-full-bleed-container,',
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy #full-bleed-container {',
+                ' ytd-watch-flexy.ytpt-active-watch #full-bleed-container {',
             'height: var(' + PLAYER_HEIGHT_PROPERTY + ') !important;',
             'min-height: var(' + PLAYER_HEIGHT_PROPERTY + ') !important;',
             'max-height: var(' + PLAYER_HEIGHT_PROPERTY + ') !important;',
@@ -438,7 +449,7 @@
 
             'html.' + ROTATION_ROOT_CLASS +
                 ':not(.' + ROTATION_FULLSCREEN_CLASS + ')' +
-                ' ytd-watch-flexy #player-container-outer {',
+                ' ytd-watch-flexy.ytpt-active-watch #player-container-outer {',
             'width: 100% !important;',
             'height: 100% !important;',
             'margin-left: auto !important;',
@@ -447,13 +458,13 @@
             '}',
 
             'html.' + ROTATION_ROOT_CLASS +
-                ' #movie_player .html5-video-container {',
+                ' ytd-watch-flexy.ytpt-active-watch #movie_player .html5-video-container {',
             'width: 100% !important;',
             'height: 100% !important;',
             '}',
 
             'html.' + ROTATION_ROOT_CLASS +
-                ' #movie_player .html5-video-container > video.html5-main-video {',
+                ' ytd-watch-flexy.ytpt-active-watch #movie_player .html5-video-container > video.html5-main-video {',
             'width: var(' + VIDEO_WIDTH_PROPERTY + ') !important;',
             'height: var(' + VIDEO_HEIGHT_PROPERTY + ') !important;',
             'max-width: none !important;',
@@ -465,58 +476,26 @@
             '}',
 
             '#' + ROTATE_TOGGLE_ID + ' {',
-            'display: inline-flex;',
-            'align-items: center;',
-            'gap: 8px;',
+            'display: inline-grid;',
+            'place-items: center;',
             'box-sizing: border-box;',
-            'margin-right: 8px;',
-            'border: 1px solid transparent;',
-            'background: rgba(255,255,255,.14);',
-            'color: var(--yt-spec-text-primary, #f1f1f1);',
-            'font-family: Roboto, Arial, sans-serif;',
-            'font-weight: 700;',
-            'cursor: pointer;',
-            'white-space: nowrap;',
+            'width: var(--ytpt-action-size, 36px);',
+            'height: var(--ytpt-action-size, 36px);',
             'flex: none;',
-            '}',
-
-            '#' + ROTATE_TOGGLE_ID + ':hover {',
-            'background: rgba(255,255,255,.16);',
-            '}',
-
-            '#' + ROTATE_TOGGLE_ID + ' .ytpt-rotate-light {',
-            'width: 11px;',
-            'height: 11px;',
+            'padding: 0;',
+            'border: 1px solid transparent;',
             'border-radius: 50%;',
-            'background: #8a8a8a;',
-            'box-shadow: 0 0 0 2px rgba(138,138,138,.24);',
+            'background: var(--yt-spec-badge-chip-background, rgba(127,127,127,.18));',
+            'color: var(--yt-spec-text-primary, inherit);',
+            'font: 700 14px/1 Roboto, Arial, sans-serif;',
+            'cursor: pointer;',
             '}',
-
-            '#' + ROTATE_TOGGLE_ID + '.' +
-                ROTATE_TOGGLE_ON_CLASS + ' {',
-            'background: rgba(128,135,71,.78);',
-            'border-color: rgba(210,220,104,.72);',
+            '#' + ROTATE_TOGGLE_ID + ':hover { filter: brightness(1.15); }',
+            '#' + ROTATE_TOGGLE_ID + ':focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }',
+            '#' + ROTATE_TOGGLE_ID + '.' + ROTATE_TOGGLE_ON_CLASS + ' {',
+            'background: #626c32;',
+            'border-color: #a0ab59;',
             'color: #fbffd8;',
-            '}',
-
-            '#' + ROTATE_TOGGLE_ID + '.' +
-                ROTATE_TOGGLE_ON_CLASS +
-                ' .ytpt-rotate-light {',
-            'background: #d2dc5d;',
-            'box-shadow: 0 0 0 2px rgba(210,220,93,.35),' +
-                ' 0 0 10px rgba(210,220,93,.9);',
-            '}',
-
-            '#' + ROTATE_TOGGLE_ID + ' .ytpt-rotate-state {',
-            'font-weight: 700;',
-            'opacity: .88;',
-            '}',
-
-            '#' + ROTATE_TOGGLE_ID + '.' +
-                ROTATE_TOGGLE_ON_CLASS +
-                ' .ytpt-rotate-state {',
-            'color: #f0f5a9;',
-            'opacity: 1;',
             '}',
         ].join('\n');
 
@@ -526,39 +505,26 @@
     }
 
     function getWatchFlexy(player = getPlayer()) {
-        return (
-            player?.closest?.('ytd-watch-flexy') ||
-            document.querySelector('ytd-watch-flexy')
-        );
+        if (location.pathname !== '/watch') return null;
+        const watch = player?.closest('ytd-watch-flexy');
+        return watch && !watch.hidden ? watch : null;
     }
 
-    function getLayoutFrame(player = getPlayer()) {
-        return (
-            document.querySelector(
-                'ytd-watch-flexy #player-container-outer'
-            ) ||
-            player
-        );
+    function getLayoutFrame(player) {
+        return player?.closest('#player-container-outer') || player;
     }
 
     function getHorizontalHost(player, layoutFrame) {
-        const flexy = getWatchFlexy(player);
-
-        if (flexy?.hasAttribute('theater')) {
-            return (
-                flexy.querySelector('#full-bleed-container') ||
-                flexy.querySelector('#player-theater-container') ||
-                layoutFrame?.parentElement ||
-                layoutFrame
-            );
+        const watch = getWatchFlexy(player);
+        if (!watch) return null;
+        const selectors = watch.hasAttribute('theater')
+            ? ['#full-bleed-container', '#player-theater-container']
+            : ['#primary-inner', '#primary'];
+        for (const selector of selectors) {
+            const host = watch.querySelector(selector);
+            if (host?.contains(player) && host.getBoundingClientRect().width > 0) return host;
         }
-
-        return (
-            flexy?.querySelector('#primary-inner') ||
-            flexy?.querySelector('#primary') ||
-            layoutFrame?.parentElement ||
-            layoutFrame
-        );
+        return layoutFrame?.parentElement || layoutFrame;
     }
 
     function horizontalContentBounds(element) {
@@ -716,7 +682,7 @@
 
     function isFullscreenPlayer(player) {
         return Boolean(
-            document.fullscreenElement ||
+            document.fullscreenElement?.contains(player) ||
             player?.closest?.('ytd-watch-flexy[fullscreen]')
         );
     }
@@ -729,6 +695,8 @@
             player;
 
         const anchorRect = anchor.getBoundingClientRect();
+        // Moving down to the comments must not make the player taller.
+        const pageTop = Math.max(viewport.top, anchorRect.top + window.scrollY);
         const widthHost =
             getHorizontalHost(player, layoutFrame);
         const hostBounds =
@@ -759,7 +727,7 @@
         const maxHeight = Math.floor(
             Math.max(
                 0,
-                viewport.bottom - anchorRect.top
+                viewport.bottom - pageTop
             )
         );
 
@@ -780,9 +748,9 @@
         const video = getVideo(player);
         const layoutFrame = getLayoutFrame(player);
 
-        if (!root || !player || !video || !layoutFrame) {
-            return false;
-        }
+        const watch = getWatchFlexy(player);
+        if (rotationScope !== watch) clearRotationEffects();
+        if (!root || !watch || !video || !layoutFrame) return false;
 
         const sourceAspect = readSourceAspect(video);
 
@@ -793,6 +761,9 @@
         const rotatedAspect = 1 / sourceAspect;
         const fullscreen = isFullscreenPlayer(player);
 
+        rotationScope = watch;
+        rotationScope.classList.add('ytpt-active-watch');
+        root.classList.add(ROTATION_ROOT_CLASS);
         root.classList.toggle(
             ROTATION_FULLSCREEN_CLASS,
             fullscreen
@@ -911,7 +882,7 @@
         const overflowRight =
             playerRect.right - available.right;
         const bottomDelta =
-            available.bottom - playerRect.bottom;
+            available.bottom - (playerRect.bottom + window.scrollY);
 
         let nextWidth = currentWidth;
         let nextHeight = currentHeight;
@@ -1015,11 +986,13 @@
 
     function scheduleNativePlayerRestore() {
         const token = ++rotationRestoreToken;
+        const player = getPlayer();
+        const page = location.href;
 
         const pulse = () => {
             if (
                 token !== rotationRestoreToken ||
-                rotated
+                location.href !== page || getPlayer() !== player || rotated
             ) {
                 return;
             }
@@ -1042,167 +1015,88 @@
         setTimeout(pulse, 500);
     }
 
-    function findRotateToggleReference(button) {
-        const host = button?.parentElement;
-
-        if (!host) return null;
-
-        for (const sibling of host.children) {
-            if (sibling === button) continue;
-
-            const candidates = [];
-
-            if (sibling instanceof HTMLButtonElement) {
-                candidates.push(sibling);
-            }
-
-            candidates.push(
-                ...sibling.querySelectorAll('button')
-            );
-
-            for (const candidate of candidates) {
-                const rect =
-                    candidate.getBoundingClientRect();
-
-                if (
-                    rect.width > 0 &&
-                    rect.height > 0
-                ) {
-                    return candidate;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    function syncRotateToggleMetrics() {
-        const button =
-            document.getElementById(ROTATE_TOGGLE_ID);
-
-        if (!button) return;
-
-        const reference =
-            findRotateToggleReference(button);
-
-        if (!reference) return;
-
-        const rect =
-            reference.getBoundingClientRect();
-        const style =
-            getComputedStyle(reference);
-
-        if (!(rect.width > 0 && rect.height > 0)) {
-            return;
-        }
-
-        /*
-         * 좋아요/싫어요 쪽 실제 YouTube 버튼을 측정해
-         * 같은 높이/폭/라운드/글자 크기를 사용한다.
-         */
-        button.style.width = rect.width + 'px';
-        button.style.height = rect.height + 'px';
-        button.style.minWidth = rect.width + 'px';
-        button.style.minHeight = rect.height + 'px';
-        button.style.borderRadius = style.borderRadius;
-        button.style.fontSize = style.fontSize;
-        button.style.lineHeight = style.lineHeight;
-    }
-
     function syncRotateToggle() {
-        const button =
-            document.getElementById(ROTATE_TOGGLE_ID);
-
+        const button = document.getElementById(ROTATE_TOGGLE_ID);
         if (!button) return;
+        button.classList.toggle(ROTATE_TOGGLE_ON_CLASS, rotated);
+        button.setAttribute('aria-pressed', String(rotated));
+        button.title = 'Rotate video (R): ' + (rotated ? 'ON' : 'OFF');
+    }
 
-        button.classList.toggle(
-            ROTATE_TOGGLE_ON_CLASS,
-            rotated
-        );
-
-        button.setAttribute(
-            'aria-pressed',
-            String(rotated)
-        );
-
-        const state =
-            button.querySelector('.ytpt-rotate-state');
-
-        if (state) {
-            state.textContent = rotated ? 'ON' : 'OFF';
-        }
-
-        const label =
-            'Rotate mode: ' +
-            (rotated ? 'ON' : 'OFF');
-
-        button.title = label;
-        button.setAttribute('aria-label', label);
+    function resizeRotateButton(button, host) {
+        const candidates = Array.from(host.querySelectorAll('button'))
+            .filter(candidate => candidate !== button)
+            .map(candidate => candidate.getBoundingClientRect())
+            .filter(rect => rect.height > 0 && rect.width > 0);
+        const reference = candidates.find(rect => Math.abs(rect.width - rect.height) < 1) || candidates[0];
+        if (reference) button.style.setProperty('--ytpt-action-size', reference.height + 'px');
+        else button.style.removeProperty('--ytpt-action-size');
     }
 
     function createRotateToggle() {
         const button = document.createElement('button');
-
         button.id = ROTATE_TOGGLE_ID;
         button.type = 'button';
-        button.innerHTML =
-            '<span class="ytpt-rotate-key">R</span>' +
-            '<span class="ytpt-rotate-light"></span>' +
-            '<span class="ytpt-rotate-state">OFF</span>';
-
-        button.addEventListener(
-            'click',
-            event => {
-                event.preventDefault();
-                event.stopPropagation();
-
-                toggleRotation();
-            }
-        );
-
+        button.textContent = 'R';
+        button.setAttribute('aria-label', 'Rotate video');
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            toggleRotation();
+        });
         return button;
     }
 
     function ensureRotateToggle() {
-        ensureRotationStyle();
-
-        const host =
-            document.querySelector(
-                'ytd-watch-metadata #top-level-buttons-computed'
-            ) ||
-            document.querySelector(
-                '#top-level-buttons-computed'
-            );
-
-        if (!host) return false;
-
-        let button =
-            document.getElementById(ROTATE_TOGGLE_ID);
-
-        if (!button) {
-            button = createRotateToggle();
-            host.prepend(button);
-        } else if (button.parentElement !== host) {
+        const watch = getWatchFlexy();
+        if (watch !== actionWatch) {
+            actionObserver?.disconnect();
+            actionObserver = null;
+            actionWatch = watch;
+        }
+        const metadata = watch?.querySelector('ytd-watch-metadata');
+        const host = metadata?.querySelector('#top-level-buttons-computed');
+        let button = document.getElementById(ROTATE_TOGGLE_ID);
+        if (!host) button?.remove();
+        else if (host !== button?.parentElement) {
+            ensureRotationStyle();
+            button ??= createRotateToggle();
             host.prepend(button);
         }
-
-        syncRotateToggle();
-        syncRotateToggleMetrics();
-
-        return true;
+        if (host && button) {
+            syncRotateToggle();
+            resizeRotateButton(button, host);
+        }
+        if (!actionObserver && watch && typeof MutationObserver === 'function') {
+            // Observe only Watch's metadata/action subtree, not comments or the entire document.
+            const target = metadata?.parentElement || watch.querySelector('#below');
+            if (target && target !== watch) {
+                actionObserver = new MutationObserver(records => {
+                    // Ignore our own insert, removal and movement.
+                    const changed = records.some(record => {
+                        // A removed own button is relevant only if it really left this row.
+                        if (host?.isConnected && !host.contains(button)) return true;
+                        return [...record.addedNodes, ...record.removedNodes].some(node =>
+                            node instanceof Element && node.id !== ROTATE_TOGGLE_ID &&
+                            (node.matches('ytd-watch-metadata, #top-level-buttons-computed') ||
+                             node.querySelector('ytd-watch-metadata, #top-level-buttons-computed'))
+                        );
+                    });
+                    if (changed) ensureRotateToggle();
+                });
+                actionObserver.observe(target, {childList: true, subtree: true});
+            }
+        }
+        return Boolean(host);
     }
 
     function scheduleRotateToggleInstall() {
         const token = ++rotateToggleInstallToken;
-        const delays = [0, 250, 750, 1500, 3000];
-
-        for (const delay of delays) {
+        const page = location.href;
+        ensureRotateToggle();
+        for (const delay of [250, 750, 1500, 3000]) {
             setTimeout(() => {
-                if (token !== rotateToggleInstallToken) {
-                    return;
-                }
-
-                ensureRotateToggle();
+                if (token === rotateToggleInstallToken && location.href === page) ensureRotateToggle();
             }, delay);
         }
     }
@@ -1217,11 +1111,7 @@
         if (!rotated) {
             storeRotatedState(false);
 
-            root.classList.remove(
-                ROTATION_ROOT_CLASS,
-                ROTATION_FULLSCREEN_CLASS
-            );
-            clearRotationVariables(root);
+            clearRotationEffects();
             cancelRotationVerification();
 
             if (rotationFrame) {
@@ -1245,8 +1135,6 @@
         }
 
         storeRotatedState(true);
-        root.classList.add(ROTATION_ROOT_CLASS);
-
         /*
          * 영상 메타데이터가 아직 준비되지 않았어도
          * Rotate Mode 자체는 ON 상태로 유지한다.
@@ -1284,7 +1172,7 @@
 
             const player = getPlayer();
 
-            if (!isPlayerFocused(player)) return;
+            if (!getWatchFlexy(player) || !isPlayerFocused(player)) return;
 
             if (!toggleRotation()) return;
 
@@ -1303,13 +1191,26 @@
         event => {
             if (
                 rotated &&
-                event.target instanceof HTMLVideoElement
+                event.target === getVideo()
             ) {
                 scheduleRotationLayout();
             }
         },
         true
     );
+
+    document.addEventListener('yt-navigate-start', () => {
+        rotateToggleInstallToken += 1;
+        rotationRestoreToken += 1;
+        actionObserver?.disconnect();
+        actionObserver = null;
+        actionWatch = null;
+        document.getElementById(ROTATE_TOGGLE_ID)?.remove();
+        clearRotationEffects();
+        cancelRotationVerification();
+        if (rotationFrame) cancelAnimationFrame(rotationFrame);
+        rotationFrame = 0;
+    }, true);
 
     document.addEventListener(
         'yt-navigate-finish',
@@ -1374,7 +1275,8 @@
         'resize',
         () => {
             scheduleRotationLayout();
-            syncRotateToggleMetrics();
+            const button = document.getElementById(ROTATE_TOGGLE_ID);
+            if (button?.parentElement) resizeRotateButton(button, button.parentElement);
         },
         false
     );
