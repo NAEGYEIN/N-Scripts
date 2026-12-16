@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks
 // @namespace    local.youtube.personal.tools
-// @version      1.3.2
+// @version      1.3.3
 // @description  Watch tabs: info, comments, related videos + Shorts redirect + speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.3.2';
+    const VERSION = '1.3.3';
 
     const CONFIG = {
         redirectShorts: true,
@@ -1421,10 +1421,10 @@
         const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
 
         // Late loading and SPA hydration: react to the few elements we actually need.
-        const structural = 'ytd-watch-flexy, #below, #primary-inner, #secondary-inner, ytd-watch-metadata, ' +
+        const structural = 'ytd-watch-flexy, #below, #primary-inner, #secondary-inner, #movie_player, ytd-watch-metadata, ' +
             '#description, #description-inner, ytd-text-inline-expander, ytd-comments#comments, ' +
             'ytd-comments-header-renderer, ytd-comment-thread-renderer, ytd-continuation-item-renderer, ' +
-            'ytd-message-renderer, #related, ytd-watch-next-secondary-results-renderer, ' + conflict;
+            'ytd-message-renderer, #related, ytd-watch-next-secondary-results-renderer, ytd-engagement-panel-section-list-renderer, ' + conflict;
         const changes = new MutationObserver(records => {
             for (const change of records) {
                 if (change.type === 'attributes') {
@@ -1488,11 +1488,14 @@
             if (!theater && watch.hasAttribute('is-two-columns_') && !watch.hasAttribute('is-single-column')) return null;
             const below = unique(primary, '#below');
             if (!below?.contains(meta) || below.clientWidth < 250) return null;
+            const player = theater ? unique(watch, '#movie_player') : null;
+            if (theater && (!player || player.closest('[hidden]') ||
+                player.getBoundingClientRect().width < 250)) return null;
             let after = meta;
             while (after.parentNode !== below) after = after.parentElement;
             // Theater keeps the full-bleed player; the dock sits with the metadata,
             // whether YouTube keeps recommendations on the right or below.
-            return {mode:theater ? 'theater' : 'single', primary, sidebar, meta, host:below, after};
+            return {mode:theater ? 'theater' : 'single', primary, sidebar, meta, host:below, after, player};
         }
 
         function relatedReady(node) {
@@ -1559,6 +1562,7 @@
                 '  box-sizing:border-box; margin:8px; min-width:0; pointer-events:none;',
                 '}',
                 '#ytpt-watch-tabs:is([data-layout=single],[data-layout=theater]) { margin-block-start:12px; }',
+                '#ytpt-watch-tabs[data-layout=theater] { position:relative; }',
                 '#ytpt-watch-tabs:is([data-layout=single],[data-layout=theater]) > [role=tablist] {',
                 '  position:relative; z-index:2;',
                 '}',
@@ -1672,7 +1676,37 @@
         // A visual slot in the sidebar reserves exactly the space occupied by its native
         // panel. Reparenting breaks the description controller and responsive #related.
         // Keep geometry in our own stylesheet, not in native inline styles.
+        function centerTheaterDock(state) {
+            const {dock, sidebar} = state;
+            const side = sidebar?.closest('#secondary') || sidebar;
+            const panels = side?.querySelectorAll(
+                'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]');
+            if (panels && [...panels].some(panel =>
+                !panel.closest('[hidden], [aria-hidden="true"]') && panel.getClientRects().length)) {
+                // Leave the right column available for YouTube's own transcript and similar tools.
+                dock.style.removeProperty('left');
+                dock.style.removeProperty('max-width');
+                return true;
+            }
+            const player = state.player.getBoundingClientRect();
+            const edge = document.documentElement.clientWidth || innerWidth;
+            const left = Math.max(player.left, 0);
+            const right = Math.min(player.right, edge);
+            const fit = Math.floor(right - left);
+            if (fit < 250 || !state.host.clientWidth) return false;
+
+            // Retain the readable width of the metadata column. Only our own box
+            // shifts, so YouTube's title, action rows and video stay put.
+            const limit = fit + 'px';
+            if (dock.style.maxWidth !== limit) dock.style.maxWidth = limit;
+            const box = dock.getBoundingClientRect();
+            const dx = (left + right - box.left - box.right) / 2;
+            if (Math.abs(dx) > 0.5) dock.style.left = ((parseFloat(dock.style.left) || 0) + dx) + 'px';
+            return true;
+        }
+
         function align(state) {
+            if (state.mode === 'theater' && !centerTheaterDock(state)) return false;
             const {panel, node} = state.slots[state.active];
             const target = panel.getBoundingClientRect();
             const rule = state.rule;
@@ -1735,6 +1769,7 @@
             if (sidebar) resize?.observe(sidebar);
             resize?.observe(watch);
             resize?.observe(primary);
+            if (state.player) resize?.observe(state.player);
             for (const {node} of slots) resize?.observe(node);
         }
 
@@ -1760,7 +1795,7 @@
             else state.after.after(state.dock);
             const rules = state.style.sheet?.cssRules;
             state.rule = rules?.[rules.length - 1]?.style;
-            const index = choice?.watch === state.watch && choice.video === state.video ? choice.index : 1;
+            const index = choice?.watch === state.watch && choice.video === state.video ? choice.index : 0;
             select(state, index);
             if (!align(state)) throw new Error('Cannot align native watch content.');
             updateCount(state);
@@ -1792,7 +1827,7 @@
                 const state = current;
                 if (watch !== state.watch || watch.getAttribute('video-id') !== state.video ||
                     !view || view.mode !== state.mode || view.host !== state.host ||
-                    view.after !== state.after ||
+                    view.after !== state.after || view.player !== state.player ||
                     // YouTube, not this script, moves its recommendations at breakpoints.
                     state.slots[2].node.parentNode !== state.slots[2].parent) {
                     restore();
@@ -1845,7 +1880,7 @@
                 changes.observe(document.documentElement, {
                     subtree: true, childList: true, attributes: true,
                     attributeFilter: ['hidden', 'aria-hidden', 'video-id', 'theater', 'fullscreen',
-                        'is-two-columns_', 'is-single-column', 'is-live', 'is-live-now', 'is-gaming', 'tabview-loaded', 'tyt-comments-area'],
+                        'is-two-columns_', 'is-single-column', 'is-live', 'is-live-now', 'is-gaming', 'tabview-loaded', 'tyt-comments-area', 'visibility'],
                 });
             }
             schedule();
