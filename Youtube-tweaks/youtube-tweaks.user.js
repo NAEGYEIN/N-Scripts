@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks
 // @namespace    local.youtube.personal.tools
-// @version      1.3.0
+// @version      1.3.1
 // @description  Watch tabs: info, comments, related videos + Shorts redirect + speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.3.0';
+    const VERSION = '1.3.1';
 
     const CONFIG = {
         redirectShorts: true,
@@ -1415,12 +1415,13 @@
         let current = null;
         let frame = 0;
         let navigating = false;
-        let failedWatch = null;
+        let failedVideo = null;
+        let choice = null;
         const observer = new MutationObserver(schedule);
         const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
 
         // Late loading and SPA hydration: react to the few elements we actually need.
-        const structural = 'ytd-watch-flexy, #primary-inner, #secondary-inner, ytd-watch-metadata, ' +
+        const structural = 'ytd-watch-flexy, #below, #primary-inner, #secondary-inner, ytd-watch-metadata, ' +
             '#description, #description-inner, ytd-text-inline-expander, ytd-comments#comments, ' +
             'ytd-comments-header-renderer, ytd-comment-thread-renderer, ytd-continuation-item-renderer, ' +
             'ytd-message-renderer, #related, ytd-watch-next-secondary-results-renderer, ' + conflict;
@@ -1472,23 +1473,55 @@
                 node.querySelector('ytd-comments-header-renderer, ytd-comment-thread-renderer, ytd-continuation-item-renderer');
         }
 
-        function nativeParts(watch) {
+        function layout(watch) {
             const primary = unique(watch, '#primary-inner');
             const sidebar = unique(watch, '#secondary-inner');
-            if (!primary || !sidebar || !inColumns(primary, sidebar)) return null;
             const meta = unique(primary, 'ytd-watch-metadata');
+            if (!primary || !meta) return null;
+            if (!watch.hasAttribute('is-single-column') && sidebar && inColumns(primary, sidebar)) {
+                return {mode:'wide', primary, sidebar, meta, host:sidebar};
+            }
+
+            // A narrow standard watch page puts the originals below the player. Await
+            // the official media layout when the two columns are still settling.
+            if (watch.hasAttribute('is-two-columns_') && !watch.hasAttribute('is-single-column')) return null;
+            const below = unique(primary, '#below');
+            if (!below?.contains(meta) || below.clientWidth < 250) return null;
+            let after = meta;
+            while (after.parentNode !== below) after = after.parentElement;
+            return {mode:'single', primary, sidebar, meta, host:below, after};
+        }
+
+        function relatedReady(node) {
+            return node && (node.matches('ytd-watch-next-secondary-results-renderer') ||
+                node.querySelector('ytd-watch-next-secondary-results-renderer'));
+        }
+
+        function findRelated(view) {
+            if (view.mode === 'wide') {
+                // There is also a hidden #related under YouTube's #related-skeleton.
+                const node = unique(view.sidebar, ':scope > #related');
+                return relatedReady(node) ? node : null;
+            }
+            // At the responsive boundary YouTube may expose two copies briefly.
+            const candidates = [...view.host.querySelectorAll('#related')].filter(node =>
+                !node.closest('#related-skeleton, [hidden], [aria-hidden="true"]') &&
+                !node.parentElement.closest('#related') && relatedReady(node));
+            return candidates.length === 1 ? candidates[0] : null;
+        }
+
+        function nativeParts(watch, view) {
+            const {primary, meta} = view;
             const info = unique(meta, '#description');
             const comments = unique(primary, 'ytd-comments#comments');
-            // #related-skeleton also contains a hidden #related; only the outer block owns the chips.
-            const videos = unique(sidebar, ':scope > #related');
+            const videos = findRelated(view);
             if (!info?.querySelector('ytd-text-inline-expander, #description-inline-expander, #description-inner') ||
-                !comments || !videos || !(videos.matches('ytd-watch-next-secondary-results-renderer') ||
-                videos.querySelector('ytd-watch-next-secondary-results-renderer'))) return null;
+                !comments || !videos) return null;
             const parts = [info, comments, videos];
             if (parts.some(el => el.hasAttribute(marker) || el.closest('[hidden], [aria-hidden="true"]') ||
                 el.contains(document.activeElement) || !el.getBoundingClientRect().height) ||
                 !commentsReady(comments)) return null;
-            return {watch, primary, sidebar, video: watch.getAttribute('video-id'), parts};
+            return {watch, ...view, video: watch.getAttribute('video-id'), parts};
         }
 
         function makeDock() {
@@ -1519,6 +1552,13 @@
                 '#ytpt-watch-tabs button.ytpt-tab > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
                 '#ytpt-watch-tabs > [role=tabpanel] {',
                 '  box-sizing:border-box; margin:8px; min-width:0; pointer-events:none;',
+                '}',
+                '#ytpt-watch-tabs[data-layout=single] { margin-block-start:12px; }',
+                '#ytpt-watch-tabs[data-layout=single] > [role=tablist] {',
+                '  position:relative; z-index:2;',
+                '}',
+                '#ytpt-watch-tabs[data-layout=single] button.ytpt-tab {',
+                '  gap:4px; font-size:13px;',
                 '}',
                 '#ytpt-watch-tabs > [role=tabpanel][hidden] { display:none; }',
                 'ytd-watch-flexy #primary:has([data-ytpt-pane="on"]) { z-index:1; }',
@@ -1580,6 +1620,7 @@
         function select(state, index) {
             if (state !== current) return;
             state.active = index;
+            choice = {watch:state.watch, video:state.video, index};
             state.slots.forEach(({button, panel, node}, i) => {
                 const active = index === i;
                 button.setAttribute('aria-selected', String(active));
@@ -1626,7 +1667,7 @@
             const y = rect.top + Math.min(30, rect.height / 2);
             if (rect.height > 1 && x >= 0 && x < innerWidth && y >= 0 && y < innerHeight) {
                 const hit = document.elementFromPoint(x, y);
-                if (state.dock.contains(hit) || hit === state.sidebar || hit === state.sidebar.parentNode) return false;
+                if (state.dock.contains(hit) || hit === state.host || hit === state.host.parentNode) return false;
             }
             const height = Math.ceil(rect.height) + 'px';
             if (panel.style.height !== height) panel.style.height = height;
@@ -1650,21 +1691,21 @@
             const {watch, sidebar, primary, dock, bar, slots} = state;
             // Only direct ancestry, not the constantly changing player or comment list.
             const ancestors = new Set();
-            for (const el of [primary, sidebar, dock, bar, ...slots.flatMap(s => [s.node, s.parent, s.panel])]) {
+            for (const el of [primary, sidebar, state.host, dock, bar, ...slots.flatMap(s => [s.node, s.parent, s.panel])]) {
                 for (let p = el; p && !ancestors.has(p); p = p.parentElement) ancestors.add(p);
             }
             for (const el of ancestors) {
                 observer.observe(el, {
                     childList: true, attributes: true,
                     attributeFilter: ['hidden', 'aria-hidden', 'video-id', 'fullscreen', 'theater',
-                        'is-two-columns_', 'is-live', 'is-live-now', 'is-gaming', 'tabview-loaded',
+                        'is-two-columns_', 'is-single-column', 'is-live', 'is-live-now', 'is-gaming', 'tabview-loaded',
                         'tyt-comments-area'],
                 });
             }
             const counter = slots[1].node.querySelector('ytd-comments-header-renderer');
             if (counter) observer.observe(counter, {subtree: true, childList: true, characterData: true});
             state.counter = counter;
-            resize?.observe(sidebar);
+            if (sidebar) resize?.observe(sidebar);
             resize?.observe(watch);
             resize?.observe(primary);
             for (const {node} of slots) resize?.observe(node);
@@ -1687,19 +1728,23 @@
             });
 
             current = state;
-            state.slots[2].node.before(state.dock);
+            state.dock.dataset.layout = state.mode;
+            if (state.mode === 'wide') state.slots[2].node.before(state.dock);
+            else state.after.after(state.dock);
             const rules = state.style.sheet?.cssRules;
             state.rule = rules?.[rules.length - 1]?.style;
-            select(state, 1);
+            const index = choice?.watch === state.watch && choice.video === state.video ? choice.index : 1;
+            select(state, index);
             if (!align(state)) throw new Error('Cannot align native watch content.');
             updateCount(state);
             bind(state);
         }
 
         function intact(state) {
-            if (!state.dock.isConnected || state.dock.parentNode !== state.slots[2].parent ||
+            if (!state.dock.isConnected || state.dock.parentNode !== state.host ||
                 state.bar.parentNode !== state.dock || state.style.parentNode !== state.dock ||
                 !state.bar.offsetHeight || !state.dock.offsetWidth) return false;
+            if (state.mode === 'single' && state.after.nextElementSibling !== state.dock) return false;
             return state.slots.every(({node, panel, parent, button, selector}, i) =>
                 state.watch.contains(parent) && node.parentNode === parent &&
                 !parent.closest('[hidden], [aria-hidden="true"]') &&
@@ -1715,14 +1760,18 @@
             frame = 0;
             if (navigating) return;
             const watch = owner();
+            const view = watch && layout(watch);
             if (current) {
                 const state = current;
                 if (watch !== state.watch || watch.getAttribute('video-id') !== state.video ||
-                    !inColumns(state.primary, state.sidebar)) {
+                    !view || view.mode !== state.mode || view.host !== state.host ||
+                    view.after !== state.after ||
+                    // YouTube, not this script, moves its recommendations at breakpoints.
+                    state.slots[2].node.parentNode !== state.slots[2].parent) {
                     restore();
                 } else if (!intact(state) || !align(state) ||
                     !commentsReady(state.slots[1].node)) {
-                    failedWatch = watch;
+                    failedVideo = state.video;
                     restore();
                 } else {
                     const counter = state.slots[1].node.querySelector('ytd-comments-header-renderer');
@@ -1734,8 +1783,8 @@
                     return;
                 }
             }
-            if (!watch || watch === failedWatch || document.getElementById(id)) return;
-            const parts = nativeParts(watch);
+            if (!view || watch.getAttribute('video-id') === failedVideo || document.getElementById(id)) return;
+            const parts = nativeParts(watch, view);
             if (parts) mount(parts);
         }
 
@@ -1745,7 +1794,7 @@
                 try {
                     reconcile();
                 } catch (error) {
-                    failedWatch = current?.watch || getWatchFlexy();
+                    failedVideo = (current?.watch || getWatchFlexy())?.getAttribute('video-id');
                     restore();
                     log('Watch tabs: using native layout.', error);
                 }
@@ -1756,7 +1805,8 @@
             navigating = true;
             if (frame) cancelAnimationFrame(frame);
             frame = 0;
-            failedWatch = null;
+            failedVideo = null;
+            choice = null;
             changes.disconnect();
             restore();
         }
@@ -1768,7 +1818,7 @@
                 changes.observe(document.documentElement, {
                     subtree: true, childList: true, attributes: true,
                     attributeFilter: ['hidden', 'aria-hidden', 'video-id', 'theater', 'fullscreen',
-                        'is-two-columns_', 'is-live', 'is-live-now', 'is-gaming', 'tabview-loaded', 'tyt-comments-area'],
+                        'is-two-columns_', 'is-single-column', 'is-live', 'is-live-now', 'is-gaming', 'tabview-loaded', 'tyt-comments-area'],
                 });
             }
             schedule();
