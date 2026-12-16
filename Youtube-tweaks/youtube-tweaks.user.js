@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube Tweaks
 // @namespace    local.youtube.personal.tools
-// @version      1.2.6
-// @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
+// @version      1.3.0
+// @description  Watch tabs: info, comments, related videos + Shorts redirect + speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
 // @supportURL   https://github.com/NAEGYEIN/N-Scripts/issues
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.2.6';
+    const VERSION = '1.3.0';
 
     const CONFIG = {
         redirectShorts: true,
@@ -1391,6 +1391,401 @@
     }
 
     installAV1Block();
+
+
+    /* =========================================================
+       5. WATCH TABS — one native panel at a time
+       ========================================================= */
+
+    function installWatchTabs() {
+        if (typeof MutationObserver !== 'function' || window !== window.top) return;
+
+        const id = 'ytpt-watch-tabs';
+        const conflict = '#right-tabs, #tab-comments, [tyt-tab-content], [tyt-comments-area], secondary-wrapper.tabview-secondary-wrapper';
+        const marker = 'data-ytpt-pane';
+        const definitions = [
+            {key: 'info', label: '정보', selector: '#description',
+                icon: 'M9 2a7 7 0 1 0 .01 0M9 8v5M9 5.5v.1'},
+            {key: 'comments', label: '댓글', selector: 'ytd-comments#comments',
+                icon: 'M2 3h14v10H9l-4 3v-3H2ZM5 7h8M5 10h5'},
+            {key: 'videos', label: '동영상', selector: '#related',
+                icon: 'M2 3h14v12H2ZM7.5 6.5l4 2.5-4 2.5Z'},
+        ];
+
+        let current = null;
+        let frame = 0;
+        let navigating = false;
+        let failedWatch = null;
+        const observer = new MutationObserver(schedule);
+        const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+
+        // Late loading and SPA hydration: react to the few elements we actually need.
+        const structural = 'ytd-watch-flexy, #primary-inner, #secondary-inner, ytd-watch-metadata, ' +
+            '#description, #description-inner, ytd-text-inline-expander, ytd-comments#comments, ' +
+            'ytd-comments-header-renderer, ytd-comment-thread-renderer, ytd-continuation-item-renderer, ' +
+            'ytd-message-renderer, #related, ytd-watch-next-secondary-results-renderer, ' + conflict;
+        const changes = new MutationObserver(records => {
+            for (const change of records) {
+                if (change.type === 'attributes') {
+                    if (change.target.matches(structural) || change.target === document.documentElement) {
+                        schedule();
+                        return;
+                    }
+                    continue;
+                }
+                for (const node of [...change.addedNodes, ...change.removedNodes]) {
+                    if (node.nodeType === 1 && (node.matches(structural) ||
+                        (node.childElementCount && node.querySelector(structural)))) {
+                        schedule();
+                        return;
+                    }
+                }
+            }
+        });
+
+        function unique(root, selector) {
+            const nodes = root?.querySelectorAll(selector);
+            return nodes?.length === 1 ? nodes[0] : null;
+        }
+
+        function owner() {
+            if (location.pathname !== '/watch' || document.fullscreenElement ||
+                document.documentElement.hasAttribute('tabview-loaded') ||
+                document.querySelector(conflict)) return null;
+            const watch = unique(document, 'ytd-watch-flexy:not([hidden])');
+            const video = new URL(location.href).searchParams.get('v');
+            if (!watch || !video || watch.getAttribute('video-id') !== video ||
+                watch.matches('[theater], [fullscreen], [is-live], [is-live-now], [is-gaming]') ||
+                watch.closest('[hidden]') || watch.querySelector('#movie_player.ytp-live')) return null;
+            return watch;
+        }
+
+        function inColumns(primary, sidebar) {
+            const left = primary.getBoundingClientRect();
+            const right = sidebar.getBoundingClientRect();
+            return left.width > 0 && right.width >= 300 &&
+                (left.right <= right.left + 1 || right.right <= left.left + 1);
+        }
+
+        function commentsReady(node) {
+            return node && !node.querySelector('ytd-message-renderer') &&
+                node.querySelector('ytd-comments-header-renderer, ytd-comment-thread-renderer, ytd-continuation-item-renderer');
+        }
+
+        function nativeParts(watch) {
+            const primary = unique(watch, '#primary-inner');
+            const sidebar = unique(watch, '#secondary-inner');
+            if (!primary || !sidebar || !inColumns(primary, sidebar)) return null;
+            const meta = unique(primary, 'ytd-watch-metadata');
+            const info = unique(meta, '#description');
+            const comments = unique(primary, 'ytd-comments#comments');
+            // #related-skeleton also contains a hidden #related; only the outer block owns the chips.
+            const videos = unique(sidebar, ':scope > #related');
+            if (!info?.querySelector('ytd-text-inline-expander, #description-inline-expander, #description-inner') ||
+                !comments || !videos || !(videos.matches('ytd-watch-next-secondary-results-renderer') ||
+                videos.querySelector('ytd-watch-next-secondary-results-renderer'))) return null;
+            const parts = [info, comments, videos];
+            if (parts.some(el => el.hasAttribute(marker) || el.closest('[hidden], [aria-hidden="true"]') ||
+                el.contains(document.activeElement) || !el.getBoundingClientRect().height) ||
+                !commentsReady(comments)) return null;
+            return {watch, primary, sidebar, video: watch.getAttribute('video-id'), parts};
+        }
+
+        function makeDock() {
+            const dock = document.createElement('section');
+            dock.id = id;
+            const style = document.createElement('style');
+            style.textContent = [
+                '#ytpt-watch-tabs {',
+                '  width:100%; min-width:0; box-sizing:border-box; margin-block:0 16px;',
+                '  border:1px solid var(--yt-spec-10-percent-layer, #8884); border-radius:14px;',
+                '  background:var(--yt-spec-base-background, Canvas); color:var(--yt-spec-text-primary, CanvasText);',
+                '}',
+                '#ytpt-watch-tabs > [role=tablist] {',
+                '  display:grid; grid-template-columns:repeat(3,minmax(0,1fr));',
+                '  border-radius:13px 13px 0 0; background:var(--yt-spec-badge-chip-background, #8882);',
+                '}',
+                '#ytpt-watch-tabs [role=tablist] > button.ytpt-tab {',
+                '  display:flex; align-items:center; justify-content:center; gap:6px; min-width:0;',
+                '  font:600 14px/1.25 Roboto,Arial,sans-serif; color:var(--yt-spec-text-secondary, currentColor);',
+                '  padding:0 4px; height:46px; border:0; background:transparent; cursor:pointer;',
+                '}',
+                '#ytpt-watch-tabs [role=tablist] > button.ytpt-tab[aria-selected=true] {',
+                '  color:inherit; box-shadow:inset 0 -2px var(--yt-spec-red-indicator, #ff3344);',
+                '}',
+                '#ytpt-watch-tabs button.ytpt-tab:hover { background:var(--yt-spec-10-percent-layer, #8882); }',
+                '#ytpt-watch-tabs button.ytpt-tab:focus-visible { outline:2px solid currentColor; outline-offset:-4px; }',
+                '#ytpt-watch-tabs button.ytpt-tab > svg { flex:none; }',
+                '#ytpt-watch-tabs button.ytpt-tab > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
+                '#ytpt-watch-tabs > [role=tabpanel] {',
+                '  box-sizing:border-box; margin:8px; min-width:0; pointer-events:none;',
+                '}',
+                '#ytpt-watch-tabs > [role=tabpanel][hidden] { display:none; }',
+                'ytd-watch-flexy #primary:has([data-ytpt-pane="on"]) { z-index:1; }',
+                // YouTube computes an inline left offset while the description may be collapsed.
+                '#description[data-ytpt-pane="on"] #description-inline-expander > #expand {',
+                '  position:static; width:fit-content;',
+                '}',
+                // Keep all three renderers under their original YouTube controllers.
+                // Do not force any hidden native UI back into view.
+                'ytd-watch-flexy :is(#primary-inner,#secondary-inner) [data-ytpt-pane="off"] { display:none; }',
+                'ytd-watch-flexy :is(#primary-inner,#secondary-inner) [data-ytpt-pane="on"] {',
+                '  position:absolute; top:0; left:0; right:auto; bottom:auto; z-index:1;',
+                '  box-sizing:border-box; min-width:0 !important; max-width:none; margin:0;',
+                '  max-height:calc(100dvh - 136px); overflow:auto; scrollbar-width:thin; overflow-wrap:anywhere;',
+                '}',
+            ].join('\n');
+            const bar = document.createElement('div');
+            bar.setAttribute('role', 'tablist');
+            bar.setAttribute('aria-label', '동영상 상세');
+            dock.append(style, bar);
+            return {dock, bar, style};
+        }
+
+        function makeSlot(state, node, index) {
+            const {key, label, selector, icon} = definitions[index];
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.id = id + '-tab-' + key;
+            button.className = 'ytpt-tab';
+            button.setAttribute('role', 'tab');
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('width', '18');
+            svg.setAttribute('height', '18');
+            svg.setAttribute('viewBox', '0 0 18 18');
+            svg.setAttribute('aria-hidden', 'true');
+            const path = document.createElementNS(svg.namespaceURI, 'path');
+            for (const [attribute, value] of Object.entries({
+                d: icon, fill: 'none', stroke: 'currentColor',
+                'stroke-width': '1.6', 'stroke-linejoin': 'round', 'stroke-linecap': 'round'
+            })) path.setAttribute(attribute, value);
+            svg.append(path);
+            const text = document.createElement('span');
+            text.textContent = label;
+            button.append(svg, text);
+            const panel = document.createElement('div');
+            panel.id = id + '-panel-' + key;
+            panel.setAttribute('role', 'tabpanel');
+            panel.setAttribute('aria-labelledby', button.id);
+            panel.setAttribute('aria-owns', node.id);
+            button.setAttribute('aria-controls', panel.id);
+            button.addEventListener('click', () => select(state, index));
+            state.bar.append(button);
+            state.dock.append(panel);
+            return {
+                node, panel, button, text, selector, parent: node.parentNode,
+            };
+        }
+
+        function select(state, index) {
+            if (state !== current) return;
+            state.active = index;
+            state.slots.forEach(({button, panel, node}, i) => {
+                const active = index === i;
+                button.setAttribute('aria-selected', String(active));
+                button.tabIndex = active ? 0 : -1;
+                panel.hidden = !active;
+                node.setAttribute(marker, active ? 'on' : 'off');
+            });
+            schedule();
+        }
+
+        function updateCount(state) {
+            const {node, text, button} = state.slots[1];
+            const raw = node.querySelector('ytd-comments-header-renderer #count, ytd-comments-header-renderer #count-text')?.textContent || '';
+            const count = raw.match(/\p{N}[\p{N},.\u00a0\u202f]*(?:만|천|억|[KMB])?/iu)?.[0];
+            const label = count ? '댓글 ' + count : '댓글';
+            if (button.getAttribute('aria-label') !== label) {
+                button.setAttribute('aria-label', label);
+                button.title = label;
+                text.textContent = label;
+            }
+        }
+
+        // A visual slot in the sidebar reserves exactly the space occupied by its native
+        // panel. Reparenting breaks the description controller and responsive #related.
+        // Keep geometry in our own stylesheet, not in native inline styles.
+        function align(state) {
+            const {panel, node} = state.slots[state.active];
+            const target = panel.getBoundingClientRect();
+            const rule = state.rule;
+            if (!target.width || !rule) return false;
+            const width = target.width + 'px';
+            if (rule.width !== width) rule.width = width;
+
+            let rect = node.getBoundingClientRect();
+            if (!rect.width || !rect.height || Math.abs(rect.width - target.width) > 2) return false;
+            const dx = target.left - rect.left;
+            const dy = target.top - rect.top;
+            if (Math.abs(dx) > 0.5) rule.left = (parseFloat(rule.left) + dx) + 'px';
+            if (Math.abs(dy) > 0.5) rule.top = (parseFloat(rule.top) + dy) + 'px';
+            rect = node.getBoundingClientRect();
+            if (Math.abs(rect.left - target.left) > 2 || Math.abs(rect.top - target.top) > 2) return false;
+            // On a different stacking layout never leave a blank placeholder over native controls.
+            const x = rect.left + rect.width / 2;
+            const y = rect.top + Math.min(30, rect.height / 2);
+            if (rect.height > 1 && x >= 0 && x < innerWidth && y >= 0 && y < innerHeight) {
+                const hit = document.elementFromPoint(x, y);
+                if (state.dock.contains(hit) || hit === state.sidebar || hit === state.sidebar.parentNode) return false;
+            }
+            const height = Math.ceil(rect.height) + 'px';
+            if (panel.style.height !== height) panel.style.height = height;
+            return true;
+        }
+
+        function restore() {
+            const state = current;
+            if (!state) return;
+            current = null;
+            resize?.disconnect();
+            observer.disconnect();
+            // Dropping the scoped sheet alone restores native CSS, even if the host
+            // replaced a renderer, the original column or the entire watch page.
+            state.dock.remove();
+            for (const slot of state.slots) slot.node.removeAttribute(marker);
+            for (const el of state.watch.querySelectorAll('[' + marker + ']')) el.removeAttribute(marker);
+        }
+
+        function bind(state) {
+            const {watch, sidebar, primary, dock, bar, slots} = state;
+            // Only direct ancestry, not the constantly changing player or comment list.
+            const ancestors = new Set();
+            for (const el of [primary, sidebar, dock, bar, ...slots.flatMap(s => [s.node, s.parent, s.panel])]) {
+                for (let p = el; p && !ancestors.has(p); p = p.parentElement) ancestors.add(p);
+            }
+            for (const el of ancestors) {
+                observer.observe(el, {
+                    childList: true, attributes: true,
+                    attributeFilter: ['hidden', 'aria-hidden', 'video-id', 'fullscreen', 'theater',
+                        'is-two-columns_', 'is-live', 'is-live-now', 'is-gaming', 'tabview-loaded',
+                        'tyt-comments-area'],
+                });
+            }
+            const counter = slots[1].node.querySelector('ytd-comments-header-renderer');
+            if (counter) observer.observe(counter, {subtree: true, childList: true, characterData: true});
+            state.counter = counter;
+            resize?.observe(sidebar);
+            resize?.observe(watch);
+            resize?.observe(primary);
+            for (const {node} of slots) resize?.observe(node);
+        }
+
+        function mount(parts) {
+            const state = {...parts, ...makeDock()};
+            state.slots = state.parts.map((node, i) => makeSlot(state, node, i));
+            state.bar.addEventListener('keydown', event => {
+                if (state !== current || event.altKey || event.ctrlKey || event.metaKey) return;
+                const size = state.slots.length;
+                const index = {
+                    Home: 0, End: size - 1,
+                    ArrowRight: (state.active + 1) % size, ArrowLeft: (state.active + size - 1) % size,
+                }[event.key];
+                if (!Number.isInteger(index)) return;
+                consumeShortcut(event);
+                select(state, index);
+                state.slots[index].button.focus();
+            });
+
+            current = state;
+            state.slots[2].node.before(state.dock);
+            const rules = state.style.sheet?.cssRules;
+            state.rule = rules?.[rules.length - 1]?.style;
+            select(state, 1);
+            if (!align(state)) throw new Error('Cannot align native watch content.');
+            updateCount(state);
+            bind(state);
+        }
+
+        function intact(state) {
+            if (!state.dock.isConnected || state.dock.parentNode !== state.slots[2].parent ||
+                state.bar.parentNode !== state.dock || state.style.parentNode !== state.dock ||
+                !state.bar.offsetHeight || !state.dock.offsetWidth) return false;
+            return state.slots.every(({node, panel, parent, button, selector}, i) =>
+                state.watch.contains(parent) && node.parentNode === parent &&
+                !parent.closest('[hidden], [aria-hidden="true"]') &&
+                unique(parent, ':scope > ' + selector) === node &&
+                button.parentNode === state.bar && panel.parentNode === state.dock &&
+                node.getAttribute(marker) === (state.active === i ? 'on' : 'off') &&
+                !node.matches('[hidden], [aria-hidden="true"]') &&
+                (state.active === i || !node.getClientRects().length)
+            );
+        }
+
+        function reconcile() {
+            frame = 0;
+            if (navigating) return;
+            const watch = owner();
+            if (current) {
+                const state = current;
+                if (watch !== state.watch || watch.getAttribute('video-id') !== state.video ||
+                    !inColumns(state.primary, state.sidebar)) {
+                    restore();
+                } else if (!intact(state) || !align(state) ||
+                    !commentsReady(state.slots[1].node)) {
+                    failedWatch = watch;
+                    restore();
+                } else {
+                    const counter = state.slots[1].node.querySelector('ytd-comments-header-renderer');
+                    if (counter !== state.counter) {
+                        observer.disconnect();
+                        bind(state);
+                    }
+                    updateCount(state);
+                    return;
+                }
+            }
+            if (!watch || watch === failedWatch || document.getElementById(id)) return;
+            const parts = nativeParts(watch);
+            if (parts) mount(parts);
+        }
+
+        function schedule() {
+            if (frame || navigating) return;
+            frame = requestAnimationFrame(() => {
+                try {
+                    reconcile();
+                } catch (error) {
+                    failedWatch = current?.watch || getWatchFlexy();
+                    restore();
+                    log('Watch tabs: using native layout.', error);
+                }
+            });
+        }
+
+        function stop() {
+            navigating = true;
+            if (frame) cancelAnimationFrame(frame);
+            frame = 0;
+            failedWatch = null;
+            changes.disconnect();
+            restore();
+        }
+
+        function start() {
+            navigating = false;
+            changes.disconnect();
+            if (location.pathname === '/watch' && document.documentElement) {
+                changes.observe(document.documentElement, {
+                    subtree: true, childList: true, attributes: true,
+                    attributeFilter: ['hidden', 'aria-hidden', 'video-id', 'theater', 'fullscreen',
+                        'is-two-columns_', 'is-live', 'is-live-now', 'is-gaming', 'tabview-loaded', 'tyt-comments-area'],
+                });
+            }
+            schedule();
+        }
+
+        document.addEventListener('yt-navigate-start', stop, true);
+        document.addEventListener('yt-navigate-finish', start, true);
+        window.addEventListener('pagehide', stop);
+        window.addEventListener('pageshow', start);
+        window.addEventListener('resize', schedule);
+        document.addEventListener('fullscreenchange', schedule);
+        document.addEventListener('yt-page-data-updated', schedule, true);
+        document.addEventListener('DOMContentLoaded', start, {once: true});
+        if (document.readyState !== 'loading') start();
+    }
+
+    installWatchTabs();
 
 
     /* =========================================================

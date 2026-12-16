@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube Tweaks
 // @namespace    local.youtube.personal.tools
-// @version      1.2.6
-// @description  Shorts → normal player + playback speed ±0.1x + R rotate + AV1 blocking
+// @version      1.3.0
+// @description  Watch tabs: info, comments, related videos + Shorts redirect + speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
 // @supportURL   https://github.com/NAEGYEIN/N-Scripts/issues
