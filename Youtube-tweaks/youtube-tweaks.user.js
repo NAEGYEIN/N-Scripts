@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Tweaks
 // @namespace    local.youtube.personal.tools
-// @version      1.3.1
+// @version      1.3.2
 // @description  Watch tabs: info, comments, related videos + Shorts redirect + speed ±0.1x + R rotate + AV1 blocking
 // @author       Personal
 // @homepageURL  https://github.com/NAEGYEIN/N-Scripts/tree/main/Youtube-tweaks
@@ -17,7 +17,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.3.1';
+    const VERSION = '1.3.2';
 
     const CONFIG = {
         redirectShorts: true,
@@ -1456,7 +1456,7 @@
             const watch = unique(document, 'ytd-watch-flexy:not([hidden])');
             const video = new URL(location.href).searchParams.get('v');
             if (!watch || !video || watch.getAttribute('video-id') !== video ||
-                watch.matches('[theater], [fullscreen], [is-live], [is-live-now], [is-gaming]') ||
+                watch.matches('[fullscreen], [is-live], [is-live-now], [is-gaming]') ||
                 watch.closest('[hidden]') || watch.querySelector('#movie_player.ytp-live')) return null;
             return watch;
         }
@@ -1478,18 +1478,21 @@
             const sidebar = unique(watch, '#secondary-inner');
             const meta = unique(primary, 'ytd-watch-metadata');
             if (!primary || !meta) return null;
-            if (!watch.hasAttribute('is-single-column') && sidebar && inColumns(primary, sidebar)) {
+            const theater = watch.hasAttribute('theater');
+            if (!theater && !watch.hasAttribute('is-single-column') && sidebar && inColumns(primary, sidebar)) {
                 return {mode:'wide', primary, sidebar, meta, host:sidebar};
             }
 
             // A narrow standard watch page puts the originals below the player. Await
             // the official media layout when the two columns are still settling.
-            if (watch.hasAttribute('is-two-columns_') && !watch.hasAttribute('is-single-column')) return null;
+            if (!theater && watch.hasAttribute('is-two-columns_') && !watch.hasAttribute('is-single-column')) return null;
             const below = unique(primary, '#below');
             if (!below?.contains(meta) || below.clientWidth < 250) return null;
             let after = meta;
             while (after.parentNode !== below) after = after.parentElement;
-            return {mode:'single', primary, sidebar, meta, host:below, after};
+            // Theater keeps the full-bleed player; the dock sits with the metadata,
+            // whether YouTube keeps recommendations on the right or below.
+            return {mode:theater ? 'theater' : 'single', primary, sidebar, meta, host:below, after};
         }
 
         function relatedReady(node) {
@@ -1504,10 +1507,12 @@
                 return relatedReady(node) ? node : null;
             }
             // At the responsive boundary YouTube may expose two copies briefly.
-            const candidates = [...view.host.querySelectorAll('#related')].filter(node =>
+            const scopes = view.mode === 'theater' && view.sidebar ? [view.host, view.sidebar] : [view.host];
+            const candidates = new Set(scopes.flatMap(scope => [...scope.querySelectorAll('#related')]).filter(node =>
                 !node.closest('#related-skeleton, [hidden], [aria-hidden="true"]') &&
-                !node.parentElement.closest('#related') && relatedReady(node));
-            return candidates.length === 1 ? candidates[0] : null;
+                !node.parentElement.closest('#related') && relatedReady(node) &&
+                node.getBoundingClientRect().width > 0));
+            return candidates.size === 1 ? candidates.values().next().value : null;
         }
 
         function nativeParts(watch, view) {
@@ -1553,15 +1558,16 @@
                 '#ytpt-watch-tabs > [role=tabpanel] {',
                 '  box-sizing:border-box; margin:8px; min-width:0; pointer-events:none;',
                 '}',
-                '#ytpt-watch-tabs[data-layout=single] { margin-block-start:12px; }',
-                '#ytpt-watch-tabs[data-layout=single] > [role=tablist] {',
+                '#ytpt-watch-tabs:is([data-layout=single],[data-layout=theater]) { margin-block-start:12px; }',
+                '#ytpt-watch-tabs:is([data-layout=single],[data-layout=theater]) > [role=tablist] {',
                 '  position:relative; z-index:2;',
                 '}',
-                '#ytpt-watch-tabs[data-layout=single] button.ytpt-tab {',
+                '#ytpt-watch-tabs:is([data-layout=single],[data-layout=theater]) button.ytpt-tab {',
                 '  gap:4px; font-size:13px;',
                 '}',
                 '#ytpt-watch-tabs > [role=tabpanel][hidden] { display:none; }',
-                'ytd-watch-flexy #primary:has([data-ytpt-pane="on"]) { z-index:1; }',
+                'ytd-watch-flexy #primary:has([data-ytpt-pane="on"]),',
+                'ytd-watch-flexy[theater] #secondary:has([data-ytpt-pane="on"]) { z-index:1; }',
                 // YouTube computes an inline left offset while the description may be collapsed.
                 '#description[data-ytpt-pane="on"] #description-inline-expander > #expand {',
                 '  position:static; width:fit-content;',
@@ -1609,7 +1615,14 @@
             panel.setAttribute('aria-labelledby', button.id);
             panel.setAttribute('aria-owns', node.id);
             button.setAttribute('aria-controls', panel.id);
-            button.addEventListener('click', () => select(state, index));
+            button.addEventListener('click', event => {
+                select(state, index);
+                if (key === 'info' && event.isTrusted && state === current && !state.expandFrame) {
+                    // Only a real click (including Enter/Space on this button), not
+                    // restoration, layout hydration or arrow-key focus changes.
+                    state.expandFrame = requestAnimationFrame(() => expandInfo(state));
+                }
+            });
             state.bar.append(button);
             state.dock.append(panel);
             return {
@@ -1629,6 +1642,19 @@
                 node.setAttribute(marker, active ? 'on' : 'off');
             });
             schedule();
+        }
+
+        function expandInfo(state) {
+            state.expandFrame = 0;
+            if (state !== current || state.active !== 0 || owner() !== state.watch) return;
+            const expander = unique(state.slots[0].node, 'ytd-text-inline-expander#description-inline-expander');
+            const button = unique(expander, ':scope > #expand:is(button, tp-yt-paper-button, [role="button"])');
+            const collapse = unique(expander, ':scope > #collapse');
+            if (!button || expander.matches('[is-expanded], [expanded]') ||
+                button.matches('[disabled], [aria-disabled="true"], [aria-expanded="true"]') ||
+                button.closest('[hidden], [aria-hidden="true"]') ||
+                !button.getClientRects().length || collapse?.getClientRects().length) return;
+            button.click();
         }
 
         function updateCount(state) {
@@ -1678,6 +1704,7 @@
             const state = current;
             if (!state) return;
             current = null;
+            if (state.expandFrame) cancelAnimationFrame(state.expandFrame);
             resize?.disconnect();
             observer.disconnect();
             // Dropping the scoped sheet alone restores native CSS, even if the host
@@ -1744,7 +1771,7 @@
             if (!state.dock.isConnected || state.dock.parentNode !== state.host ||
                 state.bar.parentNode !== state.dock || state.style.parentNode !== state.dock ||
                 !state.bar.offsetHeight || !state.dock.offsetWidth) return false;
-            if (state.mode === 'single' && state.after.nextElementSibling !== state.dock) return false;
+            if (state.after && state.after.nextElementSibling !== state.dock) return false;
             return state.slots.every(({node, panel, parent, button, selector}, i) =>
                 state.watch.contains(parent) && node.parentNode === parent &&
                 !parent.closest('[hidden], [aria-hidden="true"]') &&
@@ -1830,6 +1857,14 @@
         window.addEventListener('pageshow', start);
         window.addEventListener('resize', schedule);
         document.addEventListener('fullscreenchange', schedule);
+        // A mode change may leave a native form/action focused. Keep it in place
+        // until the user leaves, then try the new layout without polling.
+        document.addEventListener('focusout', event => {
+            if (!current && location.pathname === '/watch' && event.target instanceof Element &&
+                event.target.closest('ytd-comments#comments, ytd-watch-metadata #description, ytd-watch-flexy #related')) {
+                schedule();
+            }
+        }, true);
         document.addEventListener('yt-page-data-updated', schedule, true);
         document.addEventListener('DOMContentLoaded', start, {once: true});
         if (document.readyState !== 'loading') start();
